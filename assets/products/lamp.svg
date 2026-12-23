@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="180" height="135" viewBox="0 0 400 300" role="img" aria-label="Desk lamp illustration">
+  <rect width="400" height="300" rx="24" fill="#dcfce7"/>
+  <circle cx="332" cy="64" r="34" fill="#bbf7d0"/>
+  <path d="M150 148 L250 148 L304 244 L96 244 Z" fill="#fef08a" opacity="0.85"/>
+  <path d="M200 214 L236 132" fill="none" stroke="#1c1917" stroke-width="11" stroke-linecap="round"/>
+  <rect x="148" y="236" width="104" height="18" rx="9" fill="#1c1917"/>
+  <rect x="194" y="214" width="12" height="26" rx="4" fill="#1c1917"/>
+  <path d="M170 86 L230 86 L258 146 L142 146 Z" fill="#4f46e5"/>
+  <rect x="170" y="86" width="60" height="10" rx="5" fill="#3730a3"/>
+  <circle cx="236" cy="132" r="11" fill="#1c1917"/>
+  <ellipse cx="200" cy="150" rx="30" ry="8" fill="#fde68a"/>
+</svg>

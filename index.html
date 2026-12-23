@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>smootheasycoder — Learn to code, one small win at a time</title>
+  <meta name="description" content="smootheasycoder is an interactive coding trainer: short, hands-on HTML and CSS objectives with live preview, project-based wins, and every idea linked to official documentation.">
+  <meta name="theme-color" content="#faf8f5">
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="#/" aria-label="smootheasycoder home">
+        <span class="brand-mark" aria-hidden="true">
+          <svg class="icon" viewBox="0 0 24 24"><use href="#i-bot"></use></svg>
+        </span>
+        <span class="brand-word">smootheasycoder</span>
+      </a>
+
+      <nav class="header-nav" aria-label="Primary">
+        <a class="nav-link" href="#/" data-nav="path">Path</a>
+        <a class="nav-link" href="#/placement" data-nav="placement">Placement</a>
+      </nav>
+
+      <div class="header-status" id="header-status"></div>
+    </div>
+  </header>
+
+  <main id="main" tabindex="-1"></main>
+
+  <div class="toast-region" id="toast-region" role="status" aria-live="polite" aria-atomic="true"></div>
+
+  <dialog class="dialog" id="confirm-dialog" aria-labelledby="dialog-title" aria-describedby="dialog-desc">
+    <form method="dialog">
+      <h2 class="dialog-title" id="dialog-title"></h2>
+      <p class="dialog-desc" id="dialog-desc"></p>
+      <div class="dialog-actions">
+        <button class="btn btn-secondary" value="cancel" type="submit">Cancel</button>
+        <button class="btn btn-danger" id="dialog-confirm" value="confirm" type="submit">Confirm</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Icon sprite: simple geometric icons, no living creatures. -->
+  <svg class="svg-sprite" aria-hidden="true" focusable="false" width="0" height="0">
+    <symbol id="i-bot" viewBox="0 0 24 24">
+      <rect x="4.5" y="8" width="15" height="11.5" rx="3.5"></rect>
+      <circle cx="9.25" cy="13" r="1" fill="currentColor" stroke="none"></circle>
+      <circle cx="14.75" cy="13" r="1" fill="currentColor" stroke="none"></circle>
+      <path d="M9 16.3h6"></path>
+      <path d="M12 8V5"></path>
+      <circle cx="12" cy="4" r="1" fill="currentColor" stroke="none"></circle>
+      <path d="M4.5 12H3M20 12h1.5"></path>
+    </symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M4.5 12.5l5 5L19.5 7"></path></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"></rect><path d="M8 11V8a4 4 0 0 1 8 0v3"></path></symbol>
+    <symbol id="i-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"></path></symbol>
+    <symbol id="i-arrow-left" viewBox="0 0 24 24"><path d="M19 12H5M11 6l-6 6 6 6"></path></symbol>
+    <symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"></path></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z"></path></symbol>
+    <symbol id="i-flag" viewBox="0 0 24 24"><path d="M5 21V4"></path><path d="M5 4.5h12l-2.5 4 2.5 4H5"></path></symbol>
+    <symbol id="i-code" viewBox="0 0 24 24"><path d="M8.5 7l-5 5 5 5M15.5 7l5 5-5 5"></path></symbol>
+    <symbol id="i-palette" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18h1.4a2.5 2.5 0 0 0 0-5h-1.2a1.4 1.4 0 0 1 0-2.8h3.3A4.5 4.5 0 0 0 20 8.7C20 5.5 16.4 3 12 3z"></path><circle cx="7.6" cy="11.2" r="1" fill="currentColor" stroke="none"></circle><circle cx="9.8" cy="7.4" r="1" fill="currentColor" stroke="none"></circle><circle cx="14.4" cy="7.2" r="1" fill="currentColor" stroke="none"></circle><circle cx="17.3" cy="10.4" r="1" fill="currentColor" stroke="none"></circle></symbol>
+    <symbol id="i-store" viewBox="0 0 24 24"><path d="M3.5 9.5L5.5 4h13l2 5.5"></path><path d="M4 9.5h16V20H4z"></path><path d="M9 20v-5.5h6V20"></path></symbol>
+    <symbol id="i-compass" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"></circle><path d="M15.6 8.4l-2.1 5.1-5.1 2.1 2.1-5.1z"></path></symbol>
+    <symbol id="i-hint" viewBox="0 0 24 24"><path d="M9.5 18h5M10.5 21h3"></path><path d="M12 3a6 6 0 0 0-3.9 10.6c.7.7 1 1.4 1 2.4h5.8c0-1 .3-1.7 1-2.4A6 6 0 0 0 12 3z"></path></symbol>
+    <symbol id="i-external" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9"></path><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"></path></symbol>
+    <symbol id="i-rotate" viewBox="0 0 24 24"><path d="M3.5 12a8.5 8.5 0 1 0 2.7-6.2"></path><path d="M3.5 4.5v4.5H8"></path></symbol>
+    <symbol id="i-star" viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 17l-5.2 2.6 1-5.8L3.5 9.7l5.9-.9z"></path></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"></path></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"></circle><path d="M12 7.5v5.5"></path><circle cx="12" cy="16.5" r="1" fill="currentColor" stroke="none"></circle></symbol>
+    <symbol id="i-book" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path></symbol>
+    <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"></circle><circle cx="12" cy="12" r="5"></circle><circle cx="12" cy="12" r="1" fill="currentColor" stroke="none"></circle></symbol>
+  </svg>
+
+  <script src="js/lessons.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

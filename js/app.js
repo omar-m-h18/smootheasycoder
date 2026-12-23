@@ -1,0 +1,1326 @@
+/*
+ * smootheasycoder — static single-page app
+ * No build step, no frameworks, no network calls, no API keys.
+ * Progress lives in localStorage; lesson code runs in a sandboxed iframe
+ * (allow-same-origin, scripts disabled) so checks can inspect the DOM.
+ */
+(function () {
+  'use strict';
+
+  const DATA = window.SEC_DATA;
+  const STORAGE_KEY = DATA.meta.storageKey;
+  const XP_PER_LEVEL = DATA.meta.xpPerLevel;
+
+  // ---------------------------------------------------------------------------
+  // DOM + text helpers
+  // ---------------------------------------------------------------------------
+  const $ = (sel, root) => (root || document).querySelector(sel);
+  const $$ = (sel, root) => Array.from((root || document).querySelectorAll(sel));
+  const mainEl = $('#main');
+
+  function escapeHtml(value) {
+    return String(value == null ? '' : value)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  /* Renders author-written content: ~inline code~ (or `backticks`) and **bold**. */
+  function md(text) {
+    return escapeHtml(text)
+      .replace(/~([^~]+)~/g, '<code>$1</code>')
+      .replace(/`([^`]+)`/g, '<code>$1</code>')
+      .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+  }
+
+  function icon(name, extraClass) {
+    return '<svg class="icon' + (extraClass ? ' ' + extraClass : '') + '" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-' + name + '"></use></svg>';
+  }
+
+  function focusEl(el) {
+    if (!el || typeof el.focus !== 'function') return;
+    try { el.focus({ preventScroll: true }); } catch (e) { el.focus(); }
+  }
+
+  function focusMainHeading() {
+    focusEl($('#main h1[tabindex="-1"]') || $('#main h1') || mainEl);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Course model
+  // ---------------------------------------------------------------------------
+  const ALL_LESSONS = [];
+  const LESSON_INDEX = new Map();
+  const UNIT_BY_LESSON = new Map();
+  const UNIT_BY_ID = new Map();
+
+  DATA.units.forEach(function (unit) {
+    UNIT_BY_ID.set(unit.id, unit);
+    unit.lessons.forEach(function (lesson) {
+      LESSON_INDEX.set(lesson.id, ALL_LESSONS.length);
+      UNIT_BY_LESSON.set(lesson.id, unit);
+      ALL_LESSONS.push(lesson);
+    });
+  });
+
+  const MAX_XP = ALL_LESSONS.reduce(function (sum, lesson) { return sum + (lesson.xp || 0); }, 0);
+
+  function lessonById(id) {
+    const idx = LESSON_INDEX.get(id);
+    return idx === undefined ? null : ALL_LESSONS[idx];
+  }
+  function unitById(id) { return UNIT_BY_ID.get(id) || null; }
+  function projectUnit() { return UNIT_BY_ID.get('project'); }
+  function projectLessons() { return projectUnit() ? projectUnit().lessons : []; }
+
+  // ---------------------------------------------------------------------------
+  // Persistent state
+  // ---------------------------------------------------------------------------
+  function defaultState() {
+    return {
+      v: 1,
+      completed: {},   // lessonId -> { xp, at }
+      code: {},        // lessonId -> { html, css }
+      project: null,   // { html, css } shared across the storefront project steps
+      placement: null, // { done, score, total, lessonId, unitId, missed }
+      startAt: null,   // lessonId the learner chose (or was placed) to start at
+      lastLessonId: null
+    };
+  }
+
+  function loadState() {
+    try {
+      const raw = window.localStorage.getItem(STORAGE_KEY);
+      if (!raw) return defaultState();
+      const parsed = JSON.parse(raw);
+      if (!parsed || parsed.v !== 1) return defaultState();
+      const fresh = defaultState();
+      fresh.completed = (parsed.completed && typeof parsed.completed === 'object') ? parsed.completed : {};
+      fresh.code = (parsed.code && typeof parsed.code === 'object') ? parsed.code : {};
+      fresh.project = (parsed.project && typeof parsed.project === 'object') ? parsed.project : null;
+      fresh.placement = (parsed.placement && typeof parsed.placement === 'object') ? parsed.placement : null;
+      fresh.startAt = typeof parsed.startAt === 'string' ? parsed.startAt : null;
+      fresh.lastLessonId = typeof parsed.lastLessonId === 'string' ? parsed.lastLessonId : null;
+      return fresh;
+    } catch (err) {
+      return defaultState();
+    }
+  }
+
+  let state = loadState();
+  let saveTimer = null;
+
+  function saveState() {
+    clearTimeout(saveTimer);
+    saveTimer = null;
+    try { window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); }
+    catch (err) { /* storage unavailable: progress stays in memory for this visit */ }
+  }
+
+  function persistSoon() {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(function () { saveTimer = null; saveState(); }, 300);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Progress helpers
+  // ---------------------------------------------------------------------------
+  function isDone(lessonId) { return !!state.completed[lessonId]; }
+
+  function totalXp() {
+    let xp = 0;
+    Object.keys(state.completed).forEach(function (id) {
+      const entry = state.completed[id];
+      if (entry && typeof entry.xp === 'number') xp += entry.xp;
+    });
+    return xp;
+  }
+
+  function levelFor(xp) { return Math.floor(xp / XP_PER_LEVEL) + 1; }
+
+  function rankTitle(level) {
+    const found = DATA.ranks.find(function (r) { return r.level === level; });
+    return found ? found.title : DATA.ranks[DATA.ranks.length - 1].title;
+  }
+
+  function unitDone(unitId) {
+    const unit = unitById(unitId);
+    return !!unit && unit.lessons.every(function (l) { return isDone(l.id); });
+  }
+
+  function badgesEarned() {
+    const map = {
+      'first-win': ALL_LESSONS.some(function (l) { return isDone(l.id); }),
+      'tag-builder': unitDone('html'),
+      'style-sheet': unitDone('css'),
+      'storefront-launched': unitDone('project'),
+      'route-finder': !!(state.placement && state.placement.done)
+    };
+    const set = new Set();
+    Object.keys(map).forEach(function (k) { if (map[k]) set.add(k); });
+    return set;
+  }
+
+  function projectActiveStep() {
+    const steps = projectLessons();
+    for (let i = 0; i < steps.length; i++) {
+      if (!isDone(steps[i].id)) return i;
+    }
+    return null;
+  }
+
+  function nextLessonId(id) {
+    const idx = LESSON_INDEX.get(id);
+    if (idx === undefined) return null;
+    const next = ALL_LESSONS[idx + 1];
+    return next ? next.id : null;
+  }
+
+  function nextLessonFor(id) {
+    const nid = nextLessonId(id);
+    return nid ? lessonById(nid) : null;
+  }
+
+  function firstIncompleteFrom(startId) {
+    const startIdx = startId && LESSON_INDEX.has(startId) ? LESSON_INDEX.get(startId) : 0;
+    let i;
+    for (i = startIdx; i < ALL_LESSONS.length; i++) {
+      if (!isDone(ALL_LESSONS[i].id)) return ALL_LESSONS[i].id;
+    }
+    for (i = 0; i < startIdx; i++) {
+      if (!isDone(ALL_LESSONS[i].id)) return ALL_LESSONS[i].id;
+    }
+    return null;
+  }
+
+  function continueTarget() {
+    if (state.lastLessonId && LESSON_INDEX.has(state.lastLessonId) && !isDone(state.lastLessonId)) {
+      return state.lastLessonId;
+    }
+    const start = state.startAt && LESSON_INDEX.has(state.startAt) ? state.startAt : null;
+    const next = firstIncompleteFrom(start);
+    if (next) return next;
+    const any = ALL_LESSONS.find(function (l) { return !isDone(l.id); });
+    return any ? any.id : null;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Code buffers
+  // ---------------------------------------------------------------------------
+  function projectCode() {
+    if (!state.project || typeof state.project.html !== 'string' || typeof state.project.css !== 'string') {
+      state.project = { html: DATA.projectBase.html, css: DATA.projectBase.css };
+    }
+    return state.project;
+  }
+
+  function codeForLesson(lesson) {
+    const unit = UNIT_BY_LESSON.get(lesson.id);
+    if (unit && unit.project) return projectCode();
+    let buf = state.code[lesson.id];
+    if (!buf || typeof buf.html !== 'string' || typeof buf.css !== 'string') {
+      const starter = lesson.starter || { html: '', css: '' };
+      buf = { html: starter.html || '', css: starter.css || '' };
+      state.code[lesson.id] = buf;
+    }
+    return buf;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Toast + confirm dialog
+  // ---------------------------------------------------------------------------
+  let toastTimer = null;
+  function showToast(message) {
+    const region = $('#toast-region');
+    if (!region) return;
+    region.textContent = message;
+    region.classList.add('is-visible');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () {
+      region.classList.remove('is-visible');
+      region.textContent = '';
+    }, 3400);
+  }
+
+  const dialogEl = $('#confirm-dialog');
+  function confirmDialog(opts) {
+    return new Promise(function (resolve) {
+      if (!dialogEl || typeof dialogEl.showModal !== 'function') {
+        resolve(window.confirm(opts.title + '\n\n' + opts.message));
+        return;
+      }
+      $('#dialog-title').textContent = opts.title;
+      $('#dialog-desc').textContent = opts.message;
+      const confirmBtn = $('#dialog-confirm');
+      confirmBtn.textContent = opts.confirmLabel || 'Confirm';
+      confirmBtn.className = 'btn ' + (opts.danger === false ? 'btn-primary' : 'btn-danger');
+      dialogEl.returnValue = '';
+      dialogEl.addEventListener('close', function onClose() {
+        resolve(dialogEl.returnValue === 'confirm');
+      }, { once: true });
+      dialogEl.showModal();
+      const cancelBtn = dialogEl.querySelector('button[value="cancel"]');
+      if (cancelBtn) cancelBtn.focus();
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Small inline confirm-free helpers for dates (kept for future use)
+  // ---------------------------------------------------------------------------
+  function trackTitle() { return 'smootheasycoder'; }
+
+  // ---------------------------------------------------------------------------
+  // Header
+  // ---------------------------------------------------------------------------
+  function renderHeader(route) {
+    const xp = totalXp();
+    const level = levelFor(xp);
+    const status = $('#header-status');
+    if (status) {
+      status.innerHTML =
+        '<a class="level-pill" href="#/">' + icon('star') + '<span class="level-pill-lv">LV ' + level + '</span><span class="level-pill-xp">' + xp + ' XP</span>' +
+        '<span class="sr-only"> — your level and experience points. Go to your path.</span></a>';
+    }
+    $$('.header-nav .nav-link').forEach(function (link) {
+      const active = (link.dataset.nav === 'path' && route.view === 'home') ||
+        (link.dataset.nav === 'placement' && route.view === 'placement');
+      link.classList.toggle('is-active', active);
+      if (active) link.setAttribute('aria-current', 'page');
+      else link.removeAttribute('aria-current');
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Routing
+  // ---------------------------------------------------------------------------
+  function parseRoute() {
+    const hash = window.location.hash || '';
+    const clean = hash.replace(/^#\/?/, '');
+    const parts = clean.split('/').filter(Boolean);
+    if (parts.length === 0) return { view: 'home' };
+    if (parts[0] === 'placement') return { view: 'placement' };
+    if (parts[0] === 'lesson' && parts[1]) return { view: 'lesson', id: decodeURIComponent(parts[1]) };
+    return { view: 'home' };
+  }
+
+  // ---------------------------------------------------------------------------
+  // Home view
+  // ---------------------------------------------------------------------------
+  function startOptions() {
+    return [
+      { id: 'html-heading', icon: 'code', title: 'Start with HTML', desc: 'Begin at the very start: structure a page with headings, links, and images.' },
+      { id: 'css-first-rule', icon: 'palette', title: 'I know some HTML', desc: 'Skip ahead to CSS Foundations and start styling pages.' },
+      { id: 'project-header', icon: 'store', title: 'I know HTML & CSS', desc: 'Jump straight into the e-commerce storefront project.' }
+    ];
+  }
+
+  function renderUnit(unit) {
+    const total = unit.lessons.length;
+    const done = unit.lessons.filter(function (l) { return isDone(l.id); }).length;
+    const pct = Math.round((done / total) * 100);
+    const isProject = !!unit.project;
+    const active = isProject ? projectActiveStep() : null;
+    const firstIncompleteIdx = unit.lessons.findIndex(function (l) { return !isDone(l.id); });
+
+    const rows = unit.lessons.map(function (lesson, i) {
+      const complete = isDone(lesson.id);
+      if (isProject && !complete && active !== null && i > active) {
+        return '<li><div class="lesson-row is-locked" aria-disabled="true">' +
+          '<span class="row-icon is-locked" aria-hidden="true">' + icon('lock') + '</span>' +
+          '<span class="row-title">' + escapeHtml(lesson.title) + '</span>' +
+          '<span class="row-meta"><span class="row-state">Locked</span></span>' +
+          '</div></li>';
+      }
+      const isCurrent = isProject ? (!complete && i === active) : (!complete && i === firstIncompleteIdx);
+      const stateLabel = complete ? 'Done' : (isCurrent ? 'Start here' : '');
+      const rowIcon = complete
+        ? icon('check')
+        : (isCurrent ? icon('play') : '<span class="row-num">' + (i + 1) + '</span>');
+      const iconClass = complete ? 'is-done' : (isCurrent ? 'is-current' : '');
+      return '<li><a class="lesson-row' + (complete ? ' is-done' : '') + (isCurrent ? ' is-current' : '') + '" href="#/lesson/' + lesson.id + '">' +
+        '<span class="row-icon ' + iconClass + '" aria-hidden="true">' + rowIcon + '</span>' +
+        '<span class="row-title">' + escapeHtml(lesson.title) + '</span>' +
+        '<span class="row-meta"><span class="row-xp">+' + lesson.xp + ' XP</span>' +
+        (stateLabel ? '<span class="row-state ' + (complete ? 'is-done' : 'is-current') + '">' + stateLabel + '</span>' : '') +
+        '</span></a></li>';
+    }).join('');
+
+    return '<article class="unit-card" aria-labelledby="unit-' + unit.id + '">' +
+      '<header class="unit-head">' +
+      '<span class="unit-icon" aria-hidden="true">' + icon(unit.icon) + '</span>' +
+      '<div class="unit-head-text">' +
+      '<h3 id="unit-' + unit.id + '">' + escapeHtml(unit.title) + (isProject ? ' <span class="tag">Project</span>' : '') + '</h3>' +
+      '<p>' + escapeHtml(unit.blurb) + '</p>' +
+      '</div>' +
+      '<div class="unit-progress">' +
+      '<span class="unit-count">' + done + ' of ' + total + ' wins</span>' +
+      '<div class="meter meter-sm" role="progressbar" aria-label="' + escapeHtml(unit.title) + ' progress" aria-valuemin="0" aria-valuemax="' + total + '" aria-valuenow="' + done + '"><span style="width:' + pct + '%"></span></div>' +
+      '</div>' +
+      '</header>' +
+      '<ul class="lesson-list">' + rows + '</ul>' +
+      '</article>';
+  }
+
+  function badgeCard(badge, earned) {
+    const ok = earned.has(badge.id);
+    return '<li class="badge-card ' + (ok ? 'is-earned' : 'is-locked') + '">' +
+      '<span class="badge-icon" aria-hidden="true">' + icon(badge.icon) + '</span>' +
+      '<span class="badge-body">' +
+      '<span class="badge-title">' + escapeHtml(badge.title) + '</span>' +
+      '<span class="badge-desc">' + escapeHtml(badge.desc) + '</span>' +
+      '<span class="badge-state">' + (ok ? icon('check') + ' Earned' : icon('lock') + ' Locked') + '</span>' +
+      '</span>' +
+      '</li>';
+  }
+
+  function upcomingCard(track) {
+    return '<article class="upcoming-card">' +
+      '<div class="upcoming-top">' +
+      '<span class="track-tile" aria-hidden="true">' + escapeHtml(track.code) + '</span>' +
+      '<div class="upcoming-title-wrap"><h3>' + escapeHtml(track.title) + '</h3><span class="tag tag-soft">' + escapeHtml(track.status) + ' · coming soon</span></div>' +
+      '</div>' +
+      '<p>' + escapeHtml(track.blurb) + '</p>' +
+      '<a class="doc-link" href="' + escapeHtml(track.source.url) + '" target="_blank" rel="noopener noreferrer">' +
+      icon('book') + '<span>' + escapeHtml(track.source.title) + '</span>' + icon('external') + '<span class="sr-only"> (opens in a new tab)</span></a>' +
+      '</article>';
+  }
+
+  function homeView() {
+    const xp = totalXp();
+    const level = levelFor(xp);
+    const rank = rankTitle(level);
+    const doneCount = ALL_LESSONS.filter(function (l) { return isDone(l.id); }).length;
+    const totalCount = ALL_LESSONS.length;
+    const earned = badgesEarned();
+    const targetId = continueTarget();
+    const target = targetId ? lessonById(targetId) : null;
+    const maxed = xp >= MAX_XP;
+    const inLevel = maxed ? XP_PER_LEVEL : xp % XP_PER_LEVEL;
+    const pct = maxed ? 100 : Math.round((inLevel / XP_PER_LEVEL) * 100);
+    const remaining = maxed ? 0 : XP_PER_LEVEL - (xp % XP_PER_LEVEL);
+    const placement = state.placement && state.placement.done ? state.placement : null;
+    const placedLesson = placement ? lessonById(placement.lessonId) : null;
+
+    let ctaHref = '#/lesson/project-footer';
+    let ctaLabel = 'Review your storefront';
+    if (target) {
+      ctaHref = '#/lesson/' + target.id;
+      ctaLabel = (doneCount === 0 ? 'Start: ' : 'Continue: ') + target.title;
+    }
+
+    const startCards = startOptions().map(function (opt) {
+      return '<a class="start-option" href="#/lesson/' + opt.id + '" data-start="' + opt.id + '">' +
+        '<span class="start-icon" aria-hidden="true">' + icon(opt.icon) + '</span>' +
+        '<span class="start-text"><span class="start-title">' + escapeHtml(opt.title) + '</span>' +
+        '<span class="start-desc">' + escapeHtml(opt.desc) + '</span></span>' +
+        icon('arrow-right', 'start-arrow') +
+        '</a>';
+    }).join('') +
+      '<a class="start-option" href="#/placement">' +
+      '<span class="start-icon" aria-hidden="true">' + icon('compass') + '</span>' +
+      '<span class="start-text"><span class="start-title">Not sure? Take the placement test</span>' +
+      '<span class="start-desc">6 quick questions suggest a starting point — no pressure.</span></span>' +
+      icon('arrow-right', 'start-arrow') +
+      '</a>';
+
+    const placementNote = placement
+      ? '<p class="placement-note">' + icon('compass') + '<span>Placement suggested starting at <strong>' +
+        escapeHtml(placedLesson ? placedLesson.title : 'the beginning') + '</strong>. ' +
+        '<a href="#/placement">Review the result</a></span></p>'
+      : '';
+
+    return '<div class="page">' +
+      '<section class="hero" aria-labelledby="hero-title">' +
+      '<div class="hero-copy">' +
+      '<p class="eyebrow">Interactive coding path</p>' +
+      '<h1 id="hero-title" tabindex="-1">Learn to code, one small win at a time.</h1>' +
+      '<p class="lede">Short, hands-on objectives in HTML, CSS and Python. Write real code in your browser, watch it run instantly, and collect wins as you go. Every idea links straight to the official documentation.</p>' +
+      '<div class="hero-actions">' +
+      '<a class="btn btn-primary btn-lg" href="' + ctaHref + '">' + escapeHtml(ctaLabel) + icon('arrow-right') + '</a>' +
+      '<a class="btn btn-secondary btn-lg" href="#/placement">Take the placement test</a>' +
+      '</div>' +
+      '<p class="hero-note">No signup. Progress is saved in this browser.</p>' +
+      '</div>' +
+      '<aside class="level-card" aria-label="Your progress">' +
+      '<div class="level-card-top">' +
+      '<span class="level-avatar" aria-hidden="true">' + icon('bot') + '</span>' +
+      '<div><p class="eyebrow">Level ' + level + '</p><p class="level-name">' + escapeHtml(rank) + '</p></div>' +
+      '</div>' +
+      '<div class="meter-row"><span>' + xp + ' XP</span><span>' + (maxed ? 'Max level' : remaining + ' XP to level ' + (level + 1)) + '</span></div>' +
+      '<div class="meter" role="progressbar" aria-label="Progress to next level" aria-valuemin="0" aria-valuemax="' + XP_PER_LEVEL + '" aria-valuenow="' + inLevel + '"><span style="width:' + pct + '%"></span></div>' +
+      '<dl class="level-stats">' +
+      '<div><dt>Wins</dt><dd>' + doneCount + ' <span class="of">/ ' + totalCount + '</span></dd></div>' +
+      '<div><dt>Badges</dt><dd>' + earned.size + ' <span class="of">/ ' + DATA.badges.length + '</span></dd></div>' +
+      '<div><dt>Level</dt><dd>' + level + ' <span class="of">/ ' + DATA.ranks.length + '</span></dd></div>' +
+      '</dl>' +
+      placementNote +
+      '</aside>' +
+      '</section>' +
+
+      '<section class="section" aria-labelledby="start-title">' +
+      '<div class="section-head"><h2 id="start-title">Pick your starting point</h2>' +
+      '<p>Take the placement test for a suggestion, or jump in wherever feels right. Nothing is locked — you can explore any lesson.</p></div>' +
+      '<div class="start-grid">' + startCards + '</div>' +
+      '</section>' +
+
+      '<section class="section" aria-labelledby="path-title">' +
+      '<div class="section-head"><h2 id="path-title">Your path</h2>' +
+      '<p>19 short wins across three units. Finish the HTML and CSS basics, then build a real storefront.</p></div>' +
+      '<div class="unit-list">' + DATA.units.map(renderUnit).join('') + '</div>' +
+      '</section>' +
+
+      '<section class="section" aria-labelledby="upcoming-title">' +
+      '<div class="section-head"><h2 id="upcoming-title">What\'s next</h2>' +
+      '<p>More tracks are on the way — grounded in their official documentation too.</p></div>' +
+      '<div class="upcoming-grid">' + DATA.upcoming.map(upcomingCard).join('') + '</div>' +
+      '</section>' +
+
+      '<section class="section" aria-labelledby="badges-title">' +
+      '<div class="section-head"><h2 id="badges-title">Badges</h2>' +
+      '<p>' + earned.size + ' of ' + DATA.badges.length + ' earned. Badges unlock as you complete wins.</p></div>' +
+      '<ul class="badge-grid">' + DATA.badges.map(function (b) { return badgeCard(b, earned); }).join('') + '</ul>' +
+      '</section>' +
+
+      '<footer class="page-footer">' +
+      '<div>' +
+      '<p class="footer-brand">' + trackTitle() + ' · v1</p>' +
+      '<p>Every lesson links to the official documentation it teaches from — MDN Web Docs for HTML and CSS, python.org for the planned Python track.</p>' +
+      '<p>Progress and code are saved only in this browser.</p>' +
+      '</div>' +
+      '<button type="button" class="btn btn-ghost btn-sm" data-action="reset-all">Reset all progress</button>' +
+      '</footer>' +
+      '</div>';
+  }
+
+  // ---------------------------------------------------------------------------
+  // Placement test
+  // ---------------------------------------------------------------------------
+  let placementUi = { active: false, index: 0, answers: [] };
+
+  function renderPlacementRoute() {
+    placementUi = { active: false, index: 0, answers: [] };
+    if (state.placement && state.placement.done) {
+      renderPlacementResult(state.placement, false);
+    } else {
+      renderPlacementIntro();
+    }
+  }
+
+  function renderPlacementIntro() {
+    const total = DATA.placement.questions.length;
+    mainEl.innerHTML = '<div class="page page-narrow">' +
+      '<a class="back-link" href="#/">' + icon('arrow-left') + '<span>Path</span></a>' +
+      '<section class="intro-card placement-intro" aria-labelledby="placement-title">' +
+      '<span class="result-icon" aria-hidden="true">' + icon('compass') + '</span>' +
+      '<p class="eyebrow">Placement test</p>' +
+      '<h1 id="placement-title" tabindex="-1">Find your starting point.</h1>' +
+      '<p class="lede">' + total + ' quick questions about HTML and CSS. There\'s no grade that matters — the result just suggests where to begin. You can retake it anytime, or ignore it and pick your own starting point.</p>' +
+      '<ul class="placement-facts">' +
+      '<li>' + icon('check') + ' Takes about a minute</li>' +
+      '<li>' + icon('check') + ' Every answer links to the official docs</li>' +
+      '<li>' + icon('check') + ' Changes nothing until you choose a start</li>' +
+      '</ul>' +
+      '<div class="result-actions">' +
+      '<button type="button" class="btn btn-primary btn-lg" id="placement-start">Start the placement test' + icon('arrow-right') + '</button>' +
+      '<a class="btn btn-ghost" href="#/">Back to path</a>' +
+      '</div>' +
+      '</section>' +
+      '</div>';
+    const btn = $('#placement-start');
+    if (btn) {
+      btn.addEventListener('click', function () {
+        placementUi = { active: true, index: 0, answers: new Array(total).fill(null) };
+        drawPlacement();
+      });
+    }
+    window.scrollTo(0, 0);
+    focusMainHeading();
+  }
+
+  function drawPlacement() {
+    if (!placementUi.active) return;
+    const qs = DATA.placement.questions;
+    const total = qs.length;
+    const i = placementUi.index;
+    const q = qs[i];
+    const selected = placementUi.answers[i];
+    const isLast = i === total - 1;
+
+    mainEl.innerHTML = '<div class="page page-narrow">' +
+      '<div class="placement-top">' +
+      '<a class="back-link" href="#/">' + icon('arrow-left') + '<span>Exit test</span></a>' +
+      '<span class="placement-count">Question ' + (i + 1) + ' of ' + total + '</span>' +
+      '</div>' +
+      '<div class="meter placement-meter" role="progressbar" aria-label="Test progress" aria-valuemin="0" aria-valuemax="' + total + '" aria-valuenow="' + i + '"><span style="width:' + Math.round((i / total) * 100) + '%"></span></div>' +
+      '<form class="placement-card" id="placement-form" novalidate>' +
+      '<fieldset class="placement-fieldset">' +
+      '<legend class="sr-only">Question ' + (i + 1) + ': ' + escapeHtml(q.prompt) + '</legend>' +
+      '<h1 class="q-title" id="placement-q" tabindex="-1">' + escapeHtml(q.prompt) + '</h1>' +
+      '<div class="choices">' +
+      q.options.map(function (opt, oi) {
+        const isSel = selected === oi;
+        return '<label class="choice' + (isSel ? ' is-selected' : '') + '">' +
+          '<input type="radio" name="answer" value="' + oi + '"' + (isSel ? ' checked' : '') + '>' +
+          '<span class="choice-text"><code>' + escapeHtml(opt) + '</code></span>' +
+          '</label>';
+      }).join('') +
+      '</div>' +
+      '</fieldset>' +
+      '<div class="placement-actions">' +
+      (i > 0 ? '<button type="button" class="btn btn-ghost" id="placement-back">' + icon('arrow-left') + ' Back</button>' : '<span></span>') +
+      '<button type="submit" class="btn btn-primary" id="placement-next"' + (selected == null ? ' disabled' : '') + '>' +
+      (isLast ? 'See my starting point' : 'Next question') + icon('arrow-right') + '</button>' +
+      '</div>' +
+      '</form>' +
+      '</div>';
+
+    const form = $('#placement-form');
+    const nextBtn = $('#placement-next');
+    const backBtn = $('#placement-back');
+
+    form.addEventListener('change', function (e) {
+      if (e.target && e.target.name === 'answer') {
+        placementUi.answers[i] = Number(e.target.value);
+        nextBtn.disabled = false;
+        $$('.choice', form).forEach(function (label) {
+          const input = label.querySelector('input');
+          label.classList.toggle('is-selected', !!(input && input.checked));
+        });
+      }
+    });
+    form.addEventListener('submit', function (e) {
+      e.preventDefault();
+      if (placementUi.answers[i] == null) return;
+      if (isLast) { finishPlacement(); return; }
+      placementUi.index = i + 1;
+      drawPlacement();
+    });
+    if (backBtn) {
+      backBtn.addEventListener('click', function () {
+        placementUi.index = Math.max(0, i - 1);
+        drawPlacement();
+      });
+    }
+    window.scrollTo(0, 0);
+    focusEl($('#placement-q'));
+  }
+
+  function finishPlacement() {
+    const qs = DATA.placement.questions;
+    const answers = placementUi.answers;
+    let score = 0;
+    const missed = [];
+    qs.forEach(function (q, i) {
+      if (answers[i] === q.answer) score += 1;
+      else missed.push(i);
+    });
+    const total = qs.length;
+    const band = DATA.placement.bands.find(function (b) { return score <= b.max; }) || DATA.placement.bands[DATA.placement.bands.length - 1];
+    state.placement = { done: true, score: score, total: total, lessonId: band.lessonId, unitId: band.unitId, missed: missed };
+    saveState();
+    placementUi.active = false;
+    renderHeader(parseRoute());
+    renderPlacementResult(state.placement, true);
+  }
+
+  function renderPlacementResult(result, justFinished) {
+    const qs = DATA.placement.questions;
+    const band = DATA.placement.bands.find(function (b) { return b.lessonId === result.lessonId; }) ||
+      DATA.placement.bands.find(function (b) { return result.score <= b.max; }) ||
+      DATA.placement.bands[0];
+    const startLesson = lessonById(band.lessonId);
+
+    const missedHtml = (result.missed || []).map(function (i) {
+      const q = qs[i];
+      if (!q) return '';
+      return '<li class="review-item">' +
+        '<p class="review-q">' + escapeHtml(q.prompt) + '</p>' +
+        '<p class="review-a">' + md(q.explain) + '</p>' +
+        '<a class="doc-link" href="' + escapeHtml(q.doc.url) + '" target="_blank" rel="noopener noreferrer">' +
+        icon('book') + '<span>' + escapeHtml(q.doc.title) + '</span>' + icon('external') + '<span class="sr-only"> (opens in a new tab)</span></a>' +
+        '</li>';
+    }).join('');
+
+    mainEl.innerHTML = '<div class="page page-narrow">' +
+      '<a class="back-link" href="#/">' + icon('arrow-left') + '<span>Path</span></a>' +
+      '<section class="result-card placement-result" aria-labelledby="result-title">' +
+      '<span class="result-icon" aria-hidden="true">' + icon('compass') + '</span>' +
+      '<p class="eyebrow">' + (justFinished ? 'Test complete — your suggested starting point' : 'Your saved placement result') + '</p>' +
+      '<h1 id="result-title" tabindex="-1">' + escapeHtml(band.label) + '</h1>' +
+      '<p class="lede">' + escapeHtml(band.blurb) + '</p>' +
+      '<p class="score-line">You answered <strong>' + result.score + ' of ' + result.total + '</strong> questions correctly.</p>' +
+      '<div class="result-actions">' +
+      '<a class="btn btn-primary" href="#/lesson/' + startLesson.id + '" data-start="' + startLesson.id + '">Start at “' + escapeHtml(startLesson.title) + '”' + icon('arrow-right') + '</a>' +
+      '<button type="button" class="btn btn-secondary" id="placement-retake">Retake test</button>' +
+      '<a class="btn btn-ghost" href="#/">Back to path</a>' +
+      '</div>' +
+      '<p class="result-hint">Nothing is locked — you can jump to any lesson from the path at any time.</p>' +
+      '</section>' +
+      (missedHtml ? '<section class="review-card" aria-labelledby="review-title"><h2 id="review-title">Worth a quick look</h2>' +
+        '<p class="docs-intro">These are the questions you missed, with the official docs that explain them.</p>' +
+        '<ul class="review-list">' + missedHtml + '</ul></section>' : '') +
+      '</div>';
+
+    const retake = $('#placement-retake');
+    if (retake) {
+      retake.addEventListener('click', function () {
+        placementUi = { active: true, index: 0, answers: new Array(qs.length).fill(null) };
+        drawPlacement();
+      });
+    }
+    window.scrollTo(0, 0);
+    focusMainHeading();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Lesson view
+  // ---------------------------------------------------------------------------
+  let currentWorkspace = null;
+  let viewSeq = 0;
+
+  function projectNavHtml(currentId) {
+    const steps = projectLessons();
+    const active = projectActiveStep();
+    const items = steps.map(function (step, i) {
+      const done = isDone(step.id);
+      const isCurrent = step.id === currentId;
+      if (done) {
+        return '<li><a class="pn-item is-done' + (isCurrent ? ' is-current' : '') + '" href="#/lesson/' + step.id + '"' +
+          (isCurrent ? ' aria-current="step"' : '') + '>' +
+          '<span class="pn-num" aria-hidden="true">' + icon('check') + '</span>' +
+          '<span class="pn-title">' + escapeHtml(step.title) + '</span>' +
+          '<span class="sr-only"> (completed)</span></a></li>';
+      }
+      if (i === active) {
+        return '<li><span class="pn-item is-current" aria-current="step">' +
+          '<span class="pn-num" aria-hidden="true">' + (i + 1) + '</span>' +
+          '<span class="pn-title">' + escapeHtml(step.title) + '</span>' +
+          '<span class="sr-only"> (current step)</span></span></li>';
+      }
+      return '<li><span class="pn-item is-locked">' +
+        '<span class="pn-num" aria-hidden="true">' + icon('lock') + '</span>' +
+        '<span class="pn-title">' + escapeHtml(step.title) + '</span>' +
+        '<span class="sr-only"> (locked)</span></span></li>';
+    }).join('');
+    return '<nav class="project-nav" aria-label="Storefront project steps"><p class="project-nav-label">' + icon('store') + ' Storefront project</p><ol>' + items + '</ol></nav>';
+  }
+
+  function lessonViewHtml(lesson, unit, activeTab) {
+    const unitIdx = unit.lessons.findIndex(function (l) { return l.id === lesson.id; });
+    const label = unit.project
+      ? 'Project · Step ' + (unitIdx + 1) + ' of ' + unit.lessons.length
+      : unit.title + ' · Lesson ' + (unitIdx + 1) + ' of ' + unit.lessons.length;
+    const completed = isDone(lesson.id);
+    const learn = (lesson.learn || []).map(function (p) { return '<p>' + md(p) + '</p>'; }).join('');
+    const steps = (lesson.steps || []).map(function (s) { return '<li>' + md(s) + '</li>'; }).join('');
+    const docs = (lesson.docs || []).map(function (d) {
+      return '<li><a class="doc-link" href="' + escapeHtml(d.url) + '" target="_blank" rel="noopener noreferrer">' +
+        icon('book') + '<span>' + escapeHtml(d.title) + '</span>' + icon('external') +
+        '<span class="sr-only"> (opens in a new tab)</span></a></li>';
+    }).join('');
+    const labelCode = activeTab === 'css' ? 'CSS' : 'HTML';
+
+    return '<div class="lesson-shell">' +
+      '<section class="lesson-info" aria-labelledby="lesson-title">' +
+      '<div class="lesson-info-inner">' +
+      '<a class="back-link" href="#/">' + icon('arrow-left') + '<span>Path</span></a>' +
+      (unit.project ? projectNavHtml(lesson.id) : '') +
+      '<p class="eyebrow">' + escapeHtml(label) + '</p>' +
+      '<h1 id="lesson-title" tabindex="-1">' + escapeHtml(lesson.title) + '</h1>' +
+      (completed ? '<p class="done-note">' + icon('check') + ' Completed — nice work.</p>' : '') +
+      '<div class="goal-card">' +
+      '<span class="goal-icon" aria-hidden="true">' + icon('flag') + '</span>' +
+      '<div><p class="goal-label">Your win</p><p class="goal-text">' + md(lesson.win) + '</p></div>' +
+      '</div>' +
+      '<section class="info-section" aria-labelledby="learn-h">' +
+      '<h2 id="learn-h">How it works</h2>' +
+      learn +
+      '</section>' +
+      '<section class="info-section" aria-labelledby="steps-h">' +
+      '<h2 id="steps-h">Do this</h2>' +
+      '<ol class="steps-list">' + steps + '</ol>' +
+      '</section>' +
+      '<section class="info-section hints" aria-labelledby="hints-h">' +
+      '<h2 id="hints-h">Stuck? Get a hint</h2>' +
+      '<button type="button" class="btn btn-secondary btn-sm" id="hint-btn" aria-expanded="false" aria-controls="hint-list">' + icon('hint') + ' Show a hint</button>' +
+      '<ul class="hint-list" id="hint-list" aria-live="polite" hidden></ul>' +
+      '<p class="hint-foot" id="hint-foot" hidden>That\'s every hint. Re-read the official docs below — they explain the exact rule.</p>' +
+      '</section>' +
+      '<section class="info-section" aria-labelledby="docs-h">' +
+      '<h2 id="docs-h">Official docs</h2>' +
+      '<p class="docs-intro">Every idea in this lesson comes from these pages.</p>' +
+      '<ul class="docs-list">' + docs + '</ul>' +
+      '</section>' +
+      '</div>' +
+      '</section>' +
+
+      '<section class="lesson-workspace" aria-label="Code workspace">' +
+      '<div class="editor-pane">' +
+      '<div class="pane-head">' +
+      '<div class="editor-tabs" role="tablist" aria-label="Code files">' +
+      '<button type="button" role="tab" class="tab" id="tab-html" aria-controls="editor-panel" aria-selected="' + (activeTab === 'html') + '" tabindex="' + (activeTab === 'html' ? '0' : '-1') + '">HTML</button>' +
+      '<button type="button" role="tab" class="tab" id="tab-css" aria-controls="editor-panel" aria-selected="' + (activeTab === 'css') + '" tabindex="' + (activeTab === 'css' ? '0' : '-1') + '">CSS</button>' +
+      '</div>' +
+      '<button type="button" class="btn btn-ghost btn-sm" id="reset-code">' + icon('rotate') + ' Reset code</button>' +
+      '</div>' +
+      '<div class="editor-panel" id="editor-panel" role="tabpanel" aria-labelledby="tab-' + activeTab + '">' +
+      '<label class="sr-only" for="code-editor" id="editor-label">' + labelCode + ' code editor</label>' +
+      '<textarea id="code-editor" class="code-editor" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" wrap="soft" title="Press Esc then Tab to move focus out of the editor"></textarea>' +
+      '</div>' +
+      '<div class="editor-foot">' +
+      '<span class="editor-lang" id="editor-lang">' + labelCode + '</span>' +
+      '<span class="editor-tips"><kbd>Tab</kbd> = 2 spaces · <kbd>Esc</kbd> then <kbd>Tab</kbd> leaves the editor · <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>Enter</kbd> checks</span>' +
+      '</div>' +
+      '</div>' +
+
+      '<div class="preview-pane">' +
+      '<div class="pane-head">' +
+      '<h2 class="pane-title">Live preview</h2>' +
+      '<span class="live-indicator"><span class="live-dot" aria-hidden="true"></span>Live</span>' +
+      '</div>' +
+      '<div class="preview-frame-wrap">' +
+      '<iframe id="preview" class="preview-frame" title="Live preview of your code" sandbox="allow-same-origin"></iframe>' +
+      '</div>' +
+      '</div>' +
+
+      '<div class="action-bar" id="action-bar">' +
+      '<div class="check-result" id="check-result" role="status" aria-live="polite" aria-atomic="true"></div>' +
+      '<div class="action-buttons" id="action-buttons"></div>' +
+      '</div>' +
+      '</section>' +
+      '</div>';
+  }
+
+  function buildSrcDoc(html, css) {
+    return '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">' +
+      '<style>' + css + '</style></head><body>' + html + '</body></html>';
+  }
+
+  function renderActionButtons(view, mode) {
+    const buttonsEl = $('#action-buttons');
+    if (!buttonsEl) return;
+    const next = nextLessonFor(view.lesson.id);
+    const nextLabel = next ? 'Next: ' + escapeHtml(next.title) : '';
+    let html = '';
+    if (mode === 'pass') {
+      html += '<a class="btn btn-ghost" href="#/">' + icon('arrow-left') + ' Back to path</a>';
+      html += next
+        ? '<a class="btn btn-primary" href="#/lesson/' + next.id + '">' + nextLabel + icon('arrow-right') + '</a>'
+        : '<a class="btn btn-primary" href="#/">Back to path' + icon('arrow-right') + '</a>';
+    } else if (mode === 'completed') {
+      html += '<button type="button" class="btn btn-secondary" data-action="check">' + icon('check') + ' Check my work</button>';
+      html += next
+        ? '<a class="btn btn-primary" href="#/lesson/' + next.id + '">' + nextLabel + icon('arrow-right') + '</a>'
+        : '<a class="btn btn-primary" href="#/">Back to path' + icon('arrow-right') + '</a>';
+    } else if (mode === 'fail') {
+      html += '<button type="button" class="btn btn-primary" data-action="check">' + icon('rotate') + ' Check again</button>';
+    } else {
+      html += '<button type="button" class="btn btn-primary" data-action="check">' + icon('check') + ' Check my work</button>';
+    }
+    buttonsEl.innerHTML = html;
+  }
+
+  function attachLessonHandlers(lesson, unit, code, activeTab) {
+    const view = {
+      lesson: lesson,
+      unit: unit,
+      code: code,
+      activeTab: activeTab,
+      editor: $('#code-editor'),
+      preview: $('#preview'),
+      previewTimer: null,
+      loadResolvers: [],
+      previewScroll: 0,
+      hintIndex: 0,
+      checking: false,
+      seq: viewSeq
+    };
+    currentWorkspace = view;
+
+    const editor = view.editor;
+    const previewFrame = view.preview;
+    const desk = $('.lesson-info');
+
+    view.paint = function () {
+      return new Promise(function (resolve) {
+        const timer = setTimeout(function () {
+          resolve(previewFrame.contentDocument);
+        }, 1500);
+        view.loadResolvers.push(function (doc) {
+          clearTimeout(timer);
+          resolve(doc);
+        });
+        previewFrame.srcdoc = buildSrcDoc(view.code.html || '', view.code.css || '');
+      });
+    };
+
+    view.schedulePreview = function () {
+      clearTimeout(view.previewTimer);
+      view.previewTimer = setTimeout(function () {
+        view.previewTimer = null;
+        if (currentWorkspace === view) view.paint();
+      }, 180);
+    };
+
+    previewFrame.addEventListener('load', function () {
+      const win = previewFrame.contentWindow;
+      const doc = previewFrame.contentDocument;
+      if (win) {
+        // Keep the preview where the learner scrolled it while editing.
+        try { if (view.previewScroll) win.scrollTo(0, view.previewScroll); } catch (e) { /* ignore */ }
+        win.addEventListener('scroll', function () {
+          view.previewScroll = win.scrollY || 0;
+        }, { passive: true });
+      }
+      const resolvers = view.loadResolvers.splice(0);
+      resolvers.forEach(function (fn) { fn(doc); });
+    });
+
+    // --- editor setup
+    editor.value = code[activeTab] || '';
+
+    function onCodeChanged() {
+      const resultEl = $('#check-result');
+      if (resultEl) resultEl.innerHTML = '';
+      renderActionButtons(view, isDone(lesson.id) ? 'completed' : 'default');
+    }
+
+    editor.addEventListener('input', function () {
+      view.code[view.activeTab] = editor.value;
+      persistSoon();
+      onCodeChanged();
+      view.schedulePreview();
+    });
+
+    editor.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') {
+        editor.dataset.tabRelease = '1';
+        return;
+      }
+      if (e.key === 'Tab' && !e.shiftKey && editor.dataset.tabRelease !== '1') {
+        e.preventDefault();
+        insertAtCursor(editor, '  ');
+        return;
+      }
+      if (e.key !== 'Tab') editor.dataset.tabRelease = '';
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+        e.preventDefault();
+        runCheck(view);
+      }
+    });
+    editor.addEventListener('blur', function () { editor.dataset.tabRelease = ''; });
+
+    // --- tabs
+    function switchTab(tab, focusEditor, focusTab) {
+      if (tab !== 'html' && tab !== 'css') return;
+      if (tab === view.activeTab) {
+        if (focusEditor) editor.focus();
+        return;
+      }
+      view.code[view.activeTab] = editor.value;
+      view.activeTab = tab;
+      editor.value = view.code[tab] || '';
+      const tabHtml = $('#tab-html');
+      const tabCss = $('#tab-css');
+      tabHtml.setAttribute('aria-selected', tab === 'html' ? 'true' : 'false');
+      tabCss.setAttribute('aria-selected', tab === 'css' ? 'true' : 'false');
+      tabHtml.tabIndex = tab === 'html' ? 0 : -1;
+      tabCss.tabIndex = tab === 'css' ? 0 : -1;
+      $('#editor-panel').setAttribute('aria-labelledby', 'tab-' + tab);
+      $('#editor-label').textContent = tab === 'css' ? 'CSS code editor' : 'HTML code editor';
+      $('#editor-lang').textContent = tab === 'css' ? 'CSS' : 'HTML';
+      if (focusEditor) editor.focus();
+      else if (focusTab) focusEl(document.getElementById('tab-' + tab));
+    }
+
+    const tablist = $('.editor-tabs');
+    tablist.addEventListener('click', function (e) {
+      const btn = e.target.closest('[role="tab"]');
+      if (!btn) return;
+      const tab = btn.id === 'tab-css' ? 'css' : 'html';
+      switchTab(tab, e.detail > 0, e.detail === 0);
+    });
+    tablist.addEventListener('keydown', function (e) {
+      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+      e.preventDefault();
+      const nextTab = view.activeTab === 'html' ? 'css' : 'html';
+      switchTab(nextTab, false, true);
+    });
+
+    // --- hints
+    const hintBtn = $('#hint-btn');
+    const hintList = $('#hint-list');
+    const hintFoot = $('#hint-foot');
+    hintBtn.addEventListener('click', function () {
+      const hints = lesson.hints || [];
+      if (view.hintIndex >= hints.length) return;
+      const li = document.createElement('li');
+      li.innerHTML = md(hints[view.hintIndex]);
+      hintList.appendChild(li);
+      hintList.hidden = false;
+      hintBtn.setAttribute('aria-expanded', 'true');
+      view.hintIndex += 1;
+      if (view.hintIndex >= hints.length) {
+        hintBtn.hidden = true;
+        hintFoot.hidden = false;
+      } else {
+        hintBtn.innerHTML = icon('hint') + ' Show another hint';
+      }
+    });
+
+    // --- reset code
+    const resetBtn = $('#reset-code');
+    resetBtn.addEventListener('click', function () {
+      const isProject = !!unit.project;
+      confirmDialog({
+        title: isProject ? 'Reset project code?' : 'Reset code?',
+        message: isProject
+          ? 'This restores the starter code for the storefront. Your current HTML and CSS will be replaced.'
+          : 'This restores the starter code for this lesson. Your current HTML and CSS will be replaced.',
+        confirmLabel: 'Reset code'
+      }).then(function (ok) {
+        if (!ok || currentWorkspace !== view) return;
+        const starter = isProject ? DATA.projectBase : (lesson.starter || { html: '', css: '' });
+        view.code.html = starter.html || '';
+        view.code.css = starter.css || '';
+        editor.value = view.code[view.activeTab] || '';
+        view.code[view.activeTab] = editor.value;
+        view.previewScroll = 0;
+        saveState();
+        const resultEl = $('#check-result');
+        if (resultEl) resultEl.innerHTML = '';
+        renderActionButtons(view, isDone(lesson.id) ? 'completed' : 'default');
+        view.paint();
+        showToast('Starter code restored.');
+      });
+    });
+
+    // --- action bar buttons
+    const actionBar = $('#action-buttons');
+    actionBar.addEventListener('click', function (e) {
+      const btn = e.target.closest('[data-action="check"]');
+      if (btn) runCheck(view);
+    });
+
+    // --- initial paint
+    view.paint();
+    renderActionButtons(view, isDone(lesson.id) ? 'completed' : 'default');
+    renderHeader(parseRoute());
+    if (desk) desk.scrollTop = 0;
+  }
+
+  function insertAtCursor(textarea, text) {
+    textarea.focus();
+    let inserted = false;
+    try {
+      if (typeof document.execCommand === 'function') {
+        inserted = document.execCommand('insertText', false, text);
+      }
+    } catch (e) { inserted = false; }
+    if (!inserted) {
+      const start = textarea.selectionStart;
+      const end = textarea.selectionEnd;
+      textarea.setRangeText(text, start, end, 'end');
+      textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Validation
+  // ---------------------------------------------------------------------------
+  function normalizeSelectorText(text) {
+    return String(text).split(',').map(function (s) {
+      return s.trim().replace(/\s+/g, ' ').toLowerCase();
+    });
+  }
+
+  function collectCssRules(doc) {
+    const out = [];
+    function walk(rules) {
+      Array.from(rules || []).forEach(function (rule) {
+        if (rule.selectorText !== undefined && rule.style) {
+          out.push(rule);
+        } else if (rule.cssRules) {
+          walk(rule.cssRules);
+        }
+      });
+    }
+    Array.from(doc.styleSheets || []).forEach(function (sheet) {
+      try { walk(sheet.cssRules); } catch (err) { /* ignore unreadable sheets */ }
+    });
+    return out;
+  }
+
+  function runChecks(lesson, doc) {
+    const cssRules = collectCssRules(doc);
+    const win = doc.defaultView || window;
+    return (lesson.checks || []).map(function (check) {
+      let pass = false;
+      try {
+        if (check.type === 'exists') {
+          pass = !!doc.querySelector(check.selector);
+        } else if (check.type === 'count') {
+          pass = doc.querySelectorAll(check.selector).length >= check.min;
+        } else if (check.type === 'text') {
+          pass = Array.from(doc.querySelectorAll(check.selector)).some(function (el) {
+            return el.textContent.trim().length > 0;
+          });
+        } else if (check.type === 'attr') {
+          pass = Array.from(doc.querySelectorAll(check.selector)).some(function (el) {
+            return (el.getAttribute(check.attr) || '').trim().length > 0;
+          });
+        } else if (check.type === 'allAttr') {
+          const els = Array.from(doc.querySelectorAll(check.selector));
+          pass = els.length >= (check.min || 1) && els.every(function (el) {
+            return (el.getAttribute(check.attr) || '').trim().length > 0;
+          });
+        } else if (check.type === 'cssRule') {
+          const target = check.selector.trim().replace(/\s+/g, ' ').toLowerCase();
+          pass = cssRules.some(function (rule) {
+            return normalizeSelectorText(rule.selectorText).indexOf(target) !== -1 &&
+              rule.style.getPropertyValue(check.property) !== '';
+          });
+        } else if (check.type === 'cssComputed') {
+          const el = doc.querySelector(check.selector);
+          if (el) {
+            const val = win.getComputedStyle(el).getPropertyValue(check.property);
+            if (check.equals !== undefined) pass = val === check.equals;
+            else if (check.notEquals !== undefined) pass = val !== check.notEquals;
+          }
+        } else if (check.type === 'order') {
+          const a = doc.querySelector(check.before);
+          const b = doc.querySelector(check.after);
+          const mask = (win.Node && win.Node.DOCUMENT_POSITION_FOLLOWING) || 4;
+          pass = !!(a && b && (a.compareDocumentPosition(b) & mask));
+        }
+      } catch (err) {
+        pass = false;
+      }
+      return { pass: pass, desc: check.desc };
+    });
+  }
+
+  function failHtml(results, failures) {
+    const passed = results.length - failures.length;
+    const list = failures.map(function (f) {
+      return '<li>' + icon('x') + '<span>' + escapeHtml(f.desc) + '</span></li>';
+    }).join('');
+    return '<div class="result-card is-fail">' +
+      '<div class="result-head">' + icon('alert') + '<h3>Almost there — ' + failures.length + ' ' +
+      (failures.length === 1 ? 'thing' : 'things') + ' to fix</h3></div>' +
+      '<p class="result-sub">' + passed + ' of ' + results.length + ' checks passed. Update your code and check again.</p>' +
+      '<ul class="fail-list">' + list + '</ul>' +
+      '</div>';
+  }
+
+  function passHtml(view, info) {
+    const lesson = view.lesson;
+    const isProject = !!(view.unit && view.unit.project);
+    const heading = info.wasCompleted
+      ? 'Still passing — nice.'
+      : (isProject ? 'Step complete!' : 'Win unlocked!');
+    let html = '<div class="result-card is-pass">' +
+      '<div class="result-head">' + icon('check') + '<h3>' + heading +
+      (info.wasCompleted ? '' : ' <span class="xp-chip">+' + lesson.xp + ' XP</span>') + '</h3></div>' +
+      '<p class="result-text">' + (info.wasCompleted
+        ? 'Your code passes every check for this ' + (isProject ? 'step' : 'lesson') + '.'
+        : md(lesson.win)) + '</p>';
+    if (info.levelUp) {
+      html += '<p class="levelup">' + icon('star') + '<span>Level up! You\'re now <strong>Level ' + info.levelUp + ' — ' +
+        escapeHtml(rankTitle(info.levelUp)) + '</strong>.</span></p>';
+    }
+    if (info.newBadges && info.newBadges.length) {
+      html += '<p class="badge-earned">' + icon('flag') + '<span>Badge earned: <strong>' +
+        info.newBadges.map(function (b) { return escapeHtml(b.title); }).join(', ') + '</strong></span></p>';
+    }
+    html += '</div>';
+    return html;
+  }
+
+  function runCheck(view) {
+    if (!view || view.checking || currentWorkspace !== view || view.seq !== viewSeq) return;
+    view.checking = true;
+    clearTimeout(view.previewTimer);
+    view.previewTimer = null;
+
+    // Capture latest editor text before validating.
+    view.code[view.activeTab] = view.editor.value;
+    const buttonsEl = $('#action-buttons');
+    const resultEl = $('#check-result');
+    const checkBtn = buttonsEl ? buttonsEl.querySelector('[data-action="check"]') : null;
+    if (checkBtn) { checkBtn.disabled = true; checkBtn.textContent = 'Checking…'; }
+
+    view.paint().then(function (doc) {
+      if (currentWorkspace !== view || view.seq !== viewSeq) return;
+      view.checking = false;
+      if (!doc) {
+        renderActionButtons(view, isDone(view.lesson.id) ? 'completed' : 'default');
+        showToast('The preview did not finish loading — try again.');
+        return;
+      }
+      const results = runChecks(view.lesson, doc);
+      const failures = results.filter(function (r) { return !r.pass; });
+
+      if (failures.length) {
+        if (resultEl) resultEl.innerHTML = failHtml(results, failures);
+        renderActionButtons(view, 'fail');
+        return;
+      }
+
+      const wasCompleted = isDone(view.lesson.id);
+      let levelUp = null;
+      let newBadges = [];
+      if (!wasCompleted) {
+        const beforeXp = totalXp();
+        const beforeLevel = levelFor(beforeXp);
+        const beforeBadges = badgesEarned();
+        state.completed[view.lesson.id] = { xp: view.lesson.xp || 0, at: new Date().toISOString() };
+        saveState();
+        const afterLevel = levelFor(totalXp());
+        if (afterLevel > beforeLevel) levelUp = afterLevel;
+        const afterBadges = badgesEarned();
+        newBadges = DATA.badges.filter(function (b) { return afterBadges.has(b.id) && !beforeBadges.has(b.id); });
+        renderHeader(parseRoute());
+        // reflect completion in the info pane (completion note)
+        const info = $('.lesson-info-inner');
+        if (info && !info.querySelector('.done-note')) {
+          const note = document.createElement('p');
+          note.className = 'done-note';
+          note.innerHTML = icon('check') + ' Completed — nice work.';
+          const h1 = info.querySelector('#lesson-title');
+          if (h1 && h1.parentNode) h1.insertAdjacentElement('afterend', note);
+        }
+      }
+
+      if (resultEl) resultEl.innerHTML = passHtml(view, { wasCompleted: wasCompleted, levelUp: levelUp, newBadges: newBadges });
+      renderActionButtons(view, 'pass');
+      if (resultEl) {
+        try { resultEl.scrollIntoView({ block: 'nearest' }); } catch (e) { /* noop */ }
+      }
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Reset all progress
+  // ---------------------------------------------------------------------------
+  function resetAll() {
+    confirmDialog({
+      title: 'Reset all progress?',
+      message: 'This erases every completed win, badge, placement result, and all saved code in this browser. It can\'t be undone.',
+      confirmLabel: 'Erase everything'
+    }).then(function (ok) {
+      if (!ok) return;
+      state = defaultState();
+      saveState();
+      placementUi = { active: false, index: 0, answers: [] };
+      showToast('All progress cleared.');
+      if (window.location.hash && window.location.hash !== '#/') {
+        window.location.hash = '#/';
+      } else {
+        render();
+      }
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Main render
+  // ---------------------------------------------------------------------------
+  function render(opts) {
+    opts = opts || {};
+    const route = parseRoute();
+    if (currentWorkspace) {
+      clearTimeout(currentWorkspace.previewTimer);
+      currentWorkspace = null;
+    }
+    viewSeq += 1;
+    document.body.classList.toggle('is-lesson', route.view === 'lesson');
+
+    if (route.view === 'home') {
+      renderHeader(route);
+      document.title = 'smootheasycoder — Learn to code, one small win at a time';
+      mainEl.innerHTML = homeView();
+      if (!opts.initial) {
+        window.scrollTo(0, 0);
+        focusMainHeading();
+      }
+      return;
+    }
+
+    if (route.view === 'placement') {
+      renderHeader(route);
+      document.title = 'Placement test · smootheasycoder';
+      renderPlacementRoute();
+      return;
+    }
+
+    if (route.view === 'lesson') {
+      if (!LESSON_INDEX.has(route.id)) {
+        window.location.replace('#/');
+        return;
+      }
+      const lesson = lessonById(route.id);
+      const unit = UNIT_BY_LESSON.get(lesson.id);
+      if (unit.project) {
+        const idx = unit.lessons.findIndex(function (l) { return l.id === lesson.id; });
+        const active = projectActiveStep();
+        if (active !== null && idx > active) {
+          showToast('Finish step ' + (active + 1) + ' to unlock this one.');
+          window.location.replace('#/lesson/' + unit.lessons[active].id);
+          return;
+        }
+      }
+      renderHeader(route);
+      state.lastLessonId = lesson.id;
+      if (!state.startAt) state.startAt = lesson.id;
+      saveState();
+      const code = codeForLesson(lesson);
+      const activeTab = lesson.defaultTab === 'css' ? 'css' : 'html';
+      document.title = lesson.title + ' · smootheasycoder';
+      mainEl.innerHTML = lessonViewHtml(lesson, unit, activeTab);
+      attachLessonHandlers(lesson, unit, code, activeTab);
+      if (!opts.initial) window.scrollTo(0, 0);
+      focusEl($('#lesson-title'));
+      return;
+    }
+
+    window.location.replace('#/');
+  }
+
+  // ---------------------------------------------------------------------------
+  // Global handlers + boot
+  // ---------------------------------------------------------------------------
+  function flushAndSave() {
+    if (currentWorkspace && currentWorkspace.editor) {
+      currentWorkspace.code[currentWorkspace.activeTab] = currentWorkspace.editor.value;
+    }
+    saveState();
+  }
+
+  function onMainClick(e) {
+    const startEl = e.target.closest ? e.target.closest('[data-start]') : null;
+    if (startEl) {
+      const id = startEl.getAttribute('data-start');
+      if (LESSON_INDEX.has(id)) {
+        state.startAt = id;
+        saveState();
+      }
+      return;
+    }
+    const resetEl = e.target.closest ? e.target.closest('[data-action="reset-all"]') : null;
+    if (resetEl) {
+      resetAll();
+    }
+  }
+
+  function init() {
+    mainEl.addEventListener('click', onMainClick);
+    window.addEventListener('hashchange', function () { render(); });
+    window.addEventListener('beforeunload', flushAndSave);
+    window.addEventListener('pagehide', flushAndSave);
+    render({ initial: true });
+  }
+
+  init();
+})();

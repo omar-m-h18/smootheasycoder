@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="180" height="135" viewBox="0 0 400 300" role="img" aria-label="Compact keyboard illustration">
+  <rect width="400" height="300" rx="24" fill="#fef3c7"/>
+  <circle cx="62" cy="62" r="30" fill="#fde68a"/>
+  <circle cx="346" cy="250" r="20" fill="#fde68a"/>
+  <rect x="52" y="92" width="296" height="118" rx="20" fill="#44403c"/>
+  <rect x="64" y="106" width="40" height="18" rx="5" fill="#fafaf9"/>
+  <rect x="110" y="106" width="40" height="18" rx="5" fill="#fafaf9"/>
+  <rect x="156" y="106" width="40" height="18" rx="5" fill="#fafaf9"/>
+  <rect x="202" y="106" width="40" height="18" rx="5" fill="#fafaf9"/>
+  <rect x="248" y="106" width="40" height="18" rx="5" fill="#fafaf9"/>
+  <rect x="294" y="106" width="38" height="18" rx="5" fill="#fafaf9"/>
+  <rect x="64" y="136" width="40" height="18" rx="5" fill="#fafaf9"/>
+  <rect x="110" y="136" width="40" height="18" rx="5" fill="#fafaf9"/>
+  <rect x="156" y="136" width="40" height="18" rx="5" fill="#fafaf9"/>
+  <rect x="202" y="136" width="40" height="18" rx="5" fill="#fafaf9"/>
+  <rect x="248" y="136" width="40" height="18" rx="5" fill="#fafaf9"/>
+  <rect x="294" y="136" width="38" height="18" rx="5" fill="#fafaf9"/>
+  <rect x="64" y="166" width="40" height="18" rx="5" fill="#fafaf9"/>
+  <rect x="110" y="166" width="40" height="18" rx="5" fill="#fafaf9"/>
+  <rect x="156" y="166" width="128" height="18" rx="5" fill="#f59e0b"/>
+  <rect x="290" y="166" width="42" height="18" rx="5" fill="#fafaf9"/>
+</svg>
