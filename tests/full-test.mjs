@@ -51,7 +51,7 @@ async function newPage(opts = {}) {
   const errors = [];
   page.on('pageerror', (e) => {
     if (IGNORABLE.some((re) => re.test(e.message))) return;
-    errors.push('pageerror: ' + e.message);
+    errors.push('pageerror: ' + e.message + ' | ' + String(e.stack || '').split('\n').slice(0, 4).join(' / '));
   });
   page.on('console', (m) => {
     if (m.type() !== 'error') return;
@@ -591,7 +591,7 @@ try {
   {
     const { ctx, page, errors } = await newPage();
     await page.goto(BASE + '#/', { waitUntil: 'domcontentloaded' });
-    const routes = ['#/lesson/%E0%A4', '#/nope', '#/lesson/unknown-id', '#/lesson/html-heading/extra', '#/placement/extra', '#/lesson/'];
+    const routes = ['#/lesson/%E0%A4', '#/nope', '#/lesson/unknown-id', '#/lesson/html-heading/extra', '#/placement/extra', '#/playground/extra', '#/lesson/'];
     for (const h of routes) {
       await page.evaluate((hh) => { location.hash = hh; }, h);
       await sleep(300);
@@ -652,7 +652,7 @@ try {
   section('J. mobile + accessibility');
   {
     const { ctx, page, errors } = await newPage({ viewport: { width: 390, height: 844 } });
-    for (const h of ['#/', '#/placement', '#/lesson/html-image', '#/lesson/js-events', '#/lesson/project-header']) {
+    for (const h of ['#/', '#/placement', '#/playground', '#/lesson/html-image', '#/lesson/js-events', '#/lesson/project-header']) {
       await page.goto(BASE + h, { waitUntil: 'domcontentloaded' });
       await sleep(350);
       const ov = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, iw: window.innerWidth }));
@@ -661,8 +661,9 @@ try {
     await page.goto(BASE + '#/lesson/html-heading', { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('#code-editor');
     check(await page.locator('.header-nav').isVisible(), '390px header nav is visible (not hidden)');
-    check((await page.locator('.header-nav .nav-link').count()) === 2 && await page.locator('.header-nav a[href="#/placement"]').isVisible(), '390px Path and Placement header links stay reachable');
-    const navHs = await page.locator('.header-nav .nav-link').evaluateAll((els) => els.map((el) => el.getBoundingClientRect().height));
+    check((await page.locator('.header-nav .nav-link:visible').count()) === 2 && await page.locator('.header-nav a[href="#/placement"]').isVisible(), '390px Path and Placement header links stay reachable');
+    check(await page.locator('#theme-btn').isVisible(), '390px header keeps the color theme control');
+    const navHs = await page.locator('.header-nav .nav-link:visible').evaluateAll((els) => els.map((el) => el.getBoundingClientRect().height));
     check(navHs.every((h) => h >= 40), '390px header nav links are at least 40px tall', JSON.stringify(navHs));
     check(await page.locator('#jump-to-editor').isVisible(), '390px lesson shows a Jump to code editor link');
     await page.click('#jump-to-editor');
@@ -684,7 +685,7 @@ try {
 
     // 320px overflow
     const s = await newPage({ viewport: { width: 320, height: 640 } });
-    for (const h of ['#/', '#/placement', '#/lesson/js-console']) {
+    for (const h of ['#/', '#/placement', '#/playground', '#/lesson/js-console']) {
       await s.page.goto(BASE + h, { waitUntil: 'domcontentloaded' });
       await sleep(350);
       const ov = await s.page.evaluate(() => ({ sw: document.documentElement.scrollWidth, iw: window.innerWidth }));
@@ -832,6 +833,171 @@ try {
     await runAxe(page, 'placement result after draft');
     check(errors.length === 0, 'v1.2 QoL: no page/console errors', errors.join(' ;; '));
     await page.screenshot({ path: SHOTS + '/home-returning.png', fullPage: false });
+    await ctx.close();
+  }
+
+  // ===================================================================== M. theme + playground (v1.3)
+  section('M. color theme + playground (v1.3)');
+  {
+    // --- theme: default follows the OS (light here)
+    const { ctx, page, errors } = await newPage({ colorScheme: 'light' });
+    await page.goto(BASE + '#/', { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('#hero-title');
+    check((await page.evaluate(() => document.documentElement.getAttribute('data-theme'))) === 'light', 'theme defaults to light when the OS prefers light');
+    check((await page.evaluate(() => localStorage.getItem('smootheasycoder:theme'))) === null, 'no theme override is stored until the learner chooses one');
+    check((await page.locator('meta[name="theme-color"]').getAttribute('content')) === '#faf8f5', 'theme-color meta matches the light background');
+    check((await page.getAttribute('#theme-btn', 'aria-label')) === 'Color theme: Match system', 'theme button exposes the current mode');
+    await page.focus('#theme-btn');
+    await page.keyboard.press('Enter');
+    check(await page.locator('#theme-menu').evaluate((el) => el.open), 'Enter on the theme button opens the menu');
+    await page.focus('input[name="theme-choice"][value="dark"]');
+    await page.keyboard.press('Space');
+    await sleep(150);
+    check((await page.evaluate(() => document.documentElement.getAttribute('data-theme'))) === 'dark', 'choosing Dark applies the dark theme');
+    check((await page.evaluate(() => localStorage.getItem('smootheasycoder:theme'))) === 'dark', 'the explicit dark choice is stored');
+    check(!(await page.locator('#theme-menu').evaluate((el) => el.open)), 'choosing an option closes the menu');
+    check((await page.evaluate(() => document.activeElement && document.activeElement.id)) === 'theme-btn', 'focus returns to the theme button after choosing');
+    check((await page.locator('meta[name="theme-color"]').getAttribute('content')) === '#121110', 'theme-color meta follows the dark theme');
+    check((await page.evaluate(() => getComputedStyle(document.body).backgroundColor)) === 'rgb(18, 17, 16)', 'dark theme paints the dark background');
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('#hero-title');
+    check((await page.evaluate(() => document.documentElement.getAttribute('data-theme'))) === 'dark', 'dark theme persists across reload');
+    check((await page.getAttribute('#theme-btn', 'aria-label')) === 'Color theme: Dark', 'theme button label updates after reload');
+    await page.screenshot({ path: SHOTS + '/home-dark.png', fullPage: false });
+    await runAxe(page, 'home dark');
+    await loadLesson(page, 'html-paragraph');
+    check((await page.evaluate(() => getComputedStyle(document.querySelector('.lesson-info')).backgroundColor)) === 'rgb(28, 26, 24)', 'dark lesson paints dark surfaces');
+    await runAxe(page, 'lesson static dark');
+    await loadLesson(page, 'js-console');
+    await page.fill('#code-editor', 'console.log("dark console");\n');
+    await sleep(700);
+    await runAxe(page, 'lesson JS dark');
+    await page.screenshot({ path: SHOTS + '/lesson-dark.png', fullPage: false });
+    await page.goto(BASE + '#/placement', { waitUntil: 'domcontentloaded' });
+    await page.click('#placement-start');
+    await page.waitForSelector('#placement-form');
+    await runAxe(page, 'placement dark');
+    // Reset all progress keeps the device theme choice
+    await page.goto(BASE + '#/', { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('#hero-title');
+    await page.click('.page-footer .footer-reset');
+    await page.click('#dialog-confirm');
+    await sleep(300);
+    check((await page.evaluate(() => document.documentElement.getAttribute('data-theme'))) === 'dark' && (await page.evaluate(() => localStorage.getItem('smootheasycoder:theme'))) === 'dark', 'Reset all progress keeps the chosen color theme');
+    // Escape closes the menu and returns focus; outside click closes it
+    await page.click('#theme-btn');
+    check(await page.locator('#theme-menu').evaluate((el) => el.open), 'theme menu opens on click');
+    await page.keyboard.press('Escape');
+    check(!(await page.locator('#theme-menu').evaluate((el) => el.open)) && (await page.evaluate(() => document.activeElement && document.activeElement.id)) === 'theme-btn', 'Escape closes the theme menu and returns focus to its button');
+    await page.click('#theme-btn');
+    await page.click('#hero-title');
+    check(!(await page.locator('#theme-menu').evaluate((el) => el.open)), 'clicking outside closes the theme menu');
+    check(errors.length === 0, 'dark theme: no page/console errors', errors.join(' ;; '));
+    await ctx.close();
+
+    // --- system mode follows OS changes live
+    const sys = await newPage({ colorScheme: 'light' });
+    await sys.page.goto(BASE + '#/', { waitUntil: 'domcontentloaded' });
+    await sys.page.waitForSelector('#hero-title');
+    check((await sys.page.evaluate(() => document.documentElement.getAttribute('data-theme'))) === 'light', 'system mode resolves light under a light OS');
+    await sys.page.emulateMedia({ colorScheme: 'dark' });
+    await sys.page.waitForFunction(() => document.documentElement.getAttribute('data-theme') === 'dark', null, { timeout: 2000 }).catch(() => {});
+    check((await sys.page.evaluate(() => document.documentElement.getAttribute('data-theme'))) === 'dark', 'system mode follows an OS switch to dark without reload');
+    await sys.page.emulateMedia({ colorScheme: 'light' });
+    await sys.page.waitForFunction(() => document.documentElement.getAttribute('data-theme') === 'light', null, { timeout: 2000 }).catch(() => {});
+    check((await sys.page.evaluate(() => document.documentElement.getAttribute('data-theme'))) === 'light', 'system mode follows the OS back to light');
+    await sys.page.click('#theme-btn');
+    await sys.page.locator('input[name="theme-choice"][value="light"]').check();
+    await sleep(120);
+    check((await sys.page.locator('meta[name="theme-color"]').getAttribute('content')) === '#faf8f5', 'explicit light overrides the theme-color meta');
+    await sys.page.emulateMedia({ colorScheme: 'dark' });
+    await sleep(250);
+    check((await sys.page.evaluate(() => document.documentElement.getAttribute('data-theme'))) === 'light', 'an explicit Light choice ignores OS changes');
+    await sys.ctx.close();
+
+    // --- dark on mobile
+    const md = await newPage({ viewport: { width: 390, height: 844 }, colorScheme: 'dark' });
+    await md.page.goto(BASE + '#/', { waitUntil: 'domcontentloaded' });
+    await md.page.waitForSelector('#hero-title');
+    check((await md.page.evaluate(() => document.documentElement.getAttribute('data-theme'))) === 'dark', 'mobile follows the dark OS preference on first load');
+    check((await md.page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)), '390px dark home has no horizontal overflow');
+    await runAxe(md.page, 'mobile home dark');
+    await md.page.screenshot({ path: SHOTS + '/mobile-dark.png', fullPage: false });
+    await md.ctx.close();
+  }
+
+  // --- playground
+  section('M2. playground');
+  {
+    const { ctx, page, errors } = await newPage();
+    await page.goto(BASE + '#/', { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('#hero-title');
+    check((await page.locator('#playground-cta-title').innerText()).includes('experiment'), 'home promotes the playground');
+    check((await page.getAttribute('.playground-cta-card a.btn', 'href')) === '#/playground', 'home playground card links to #/playground');
+    check(await page.locator('.header-nav a[href="#/playground"]').isVisible(), 'desktop header nav includes Playground');
+    await page.click('.playground-cta-card a.btn');
+    await page.waitForSelector('#code-editor');
+    check((await page.locator('#playground-title').innerText()) === 'Playground', 'playground route renders');
+    check((await page.getAttribute('#preview', 'sandbox')) === 'allow-scripts', 'playground preview sandbox is allow-scripts only');
+    check((await page.locator('.editor-tabs .tab').allTextContents()).join(',') === 'HTML,CSS,JS', 'playground has HTML, CSS and JS tabs');
+    check((await page.evaluate(() => document.body.classList.contains('is-lesson'))), 'playground uses the workspace body mode');
+    await sleep(600);
+    check((await page.locator('#console-output').innerText()).includes('Playground ready'), 'playground runs starter JS and logs to the console');
+    const frame = page.frameLocator('#preview');
+    check((await frame.locator('h1').innerText()) === 'Playground', 'playground preview renders the starter HTML');
+    await frame.locator('#counter').click();
+    check((await frame.locator('#counter').innerText()) === 'Clicked 1 times', 'playground JS runs: clicking the starter button counts');
+    // edit CSS, JS then HTML (JS first so temporary HTML never breaks the demo script)
+    await page.click('#tab-css'); await sleep(80);
+    check((await page.inputValue('#code-editor')).includes('body {'), 'CSS tab holds the starter CSS');
+    await page.fill('#code-editor', 'body { background-color: rgb(240, 240, 255); }');
+    await page.click('#tab-js'); await sleep(80);
+    await page.fill('#code-editor', 'console.log("sandbox-log");\n');
+    await sleep(600);
+    check((await page.locator('#console-output').innerText()).includes('sandbox-log'), 'playground console shows new console.log output');
+    await page.focus('#tab-js');
+    await page.keyboard.press('ArrowRight');
+    check((await page.getAttribute('#tab-html', 'aria-selected')) === 'true' && (await page.textContent('#editor-lang')) === 'HTML', 'playground tabs cycle with arrow keys and update the footer');
+    await page.fill('#code-editor', '<h1>Sandbox</h1><p id="out">hello</p>');
+    await sleep(650);
+    check((await frame.locator('h1').innerText()) === 'Sandbox', 'playground preview updates after edits');
+    check((await frame.locator('body').evaluate((el) => getComputedStyle(el).backgroundColor)) === 'rgb(240, 240, 255)', 'playground CSS applies to the preview');
+    await sleep(450);
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('#code-editor');
+    await sleep(500);
+    check((await page.inputValue('#code-editor')) === '<h1>Sandbox</h1><p id="out">hello</p>', 'playground HTML persists across reload', await page.inputValue('#code-editor'));
+    check((await page.locator('#console-output').innerText()).includes('sandbox-log'), 'playground JS re-runs after reload');
+    const pgState = await page.evaluate(() => JSON.parse(localStorage.getItem('smootheasycoder:v1')).playground);
+    check(pgState && pgState.html.includes('Sandbox') && pgState.js.includes('sandbox-log') && pgState.css.includes('240, 240, 255'), 'playground buffers are stored in state.playground', JSON.stringify(pgState).slice(0, 120));
+    await page.click('#reset-code');
+    await page.click('#dialog-confirm');
+    await page.waitForFunction(() => /Playground reset/.test(document.querySelector('#toast-region').textContent), null, { timeout: 3000 });
+    check((await page.inputValue('#code-editor')).includes('Edit anything and watch'), 'Reset playground restores the starter');
+    check(await page.locator('#undo-replace').isVisible() && /Undo reset/.test(await page.locator('#undo-replace').innerText()), 'Reset playground offers Undo');
+    await page.click('#undo-replace');
+    check((await page.inputValue('#code-editor')) === '<h1>Sandbox</h1><p id="out">hello</p>', 'Undo reset restores the playground code');
+    await runAxe(page, 'playground light');
+    await page.screenshot({ path: SHOTS + '/playground-light.png', fullPage: false });
+    // Reset all progress resets the playground too
+    await page.goto(BASE + '#/', { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('#hero-title');
+    await page.click('.page-footer .footer-reset');
+    await page.click('#dialog-confirm');
+    await sleep(350);
+    const pgAfter = await page.evaluate(() => JSON.parse(localStorage.getItem('smootheasycoder:v1')).playground);
+    check(pgAfter && pgAfter.html.includes('<h1>Playground</h1>'), 'Reset all progress resets the playground to its starter', pgAfter && pgAfter.html.slice(0, 40));
+    // dark playground
+    await page.evaluate(() => localStorage.setItem('smootheasycoder:theme', 'dark'));
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('#hero-title');
+    await page.goto(BASE + '#/playground', { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('#code-editor');
+    await sleep(500);
+    check((await page.evaluate(() => document.documentElement.getAttribute('data-theme'))) === 'dark', 'playground renders in dark theme');
+    await runAxe(page, 'playground dark');
+    await page.screenshot({ path: SHOTS + '/playground-dark.png', fullPage: false });
+    check(errors.length === 0, 'playground: no page/console errors', errors.join(' ;; '));
     await ctx.close();
   }
 } catch (e) {

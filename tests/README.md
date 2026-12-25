@@ -39,3 +39,7 @@ What it covers:
 - v1.2 quality-of-life: returning-learner start disclosure, undo after reset or
   solution, remembered tab + hints (cleared by reset all), placement draft
   resume/clear, storage-failure notices, backup buttons in the progress card
+- v1.3 theme + playground: System/Light/Dark theme menu (keyboard, Escape,
+  outside click, persistence, live OS change, theme-color meta, kept on reset),
+  axe scans in dark (home, static + JS lessons, placement, playground, mobile),
+  playground sandbox/render/console/edits/persistence/reset+undo/axe/overflow

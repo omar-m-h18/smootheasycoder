@@ -86,6 +86,23 @@
   // ---------------------------------------------------------------------------
   // Persistent state
   // ---------------------------------------------------------------------------
+  function defaultPlayground() {
+    return {
+      html: '<h1>Playground</h1>\n<p>Edit anything and watch the preview update live.</p>\n<button id="counter" type="button">Clicked 0 times</button>\n',
+      css: 'body {\n  font-family: system-ui, sans-serif;\n  margin: 0;\n  padding: 24px;\n  color: #1c1917;\n  background-color: #ffffff;\n}\n\nbutton {\n  font: inherit;\n  padding: 8px 14px;\n  border-radius: 8px;\n  border: 1px solid #cbc3b8;\n  background-color: #ffffff;\n  cursor: pointer;\n}\n',
+      js: 'let count = 0;\nconst button = document.querySelector("#counter");\n\nbutton.addEventListener("click", () => {\n  count += 1;\n  button.textContent = "Clicked " + count + " times";\n});\n\nconsole.log("Playground ready");\n'
+    };
+  }
+
+  function normalizePlayground(raw) {
+    if (!raw || typeof raw !== 'object') return defaultPlayground();
+    return {
+      html: typeof raw.html === 'string' ? raw.html : '',
+      css: typeof raw.css === 'string' ? raw.css : '',
+      js: typeof raw.js === 'string' ? raw.js : ''
+    };
+  }
+
   function defaultState() {
     return {
       v: 1,
@@ -97,7 +114,8 @@
       choseStart: false, // true once the learner explicitly picked a starting point
       lastLessonId: null,
       streak: { count: 0, best: 0, last: null }, // completed-win days in a row; last = local YYYY-MM-DD
-      context: {} // lessonId -> { tab, hints } — remembered editor tab and revealed hint count
+      context: {}, // lessonId -> { tab, hints } — remembered editor tab and revealed hint count
+      playground: defaultPlayground() // free sandbox buffers { html, css, js }
     };
   }
 
@@ -168,6 +186,7 @@
     fresh.choseStart = parsed.choseStart === true;
     fresh.lastLessonId = typeof parsed.lastLessonId === 'string' && LESSON_INDEX.has(parsed.lastLessonId) ? parsed.lastLessonId : null;
     fresh.streak = normalizeStreak(parsed.streak);
+    fresh.playground = normalizePlayground(parsed.playground);
 
     if (parsed.context && typeof parsed.context === 'object') {
       ALL_LESSONS.forEach(function (lesson) {
@@ -262,6 +281,100 @@
       hints: typeof patch.hints === 'number' ? patch.hints : (cur.hints || 0)
     };
     persistSoon();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Color theme (System / Light / Dark)
+  // The inline head script applies the theme before first paint; this keeps
+  // the header control, the stored choice and live system changes in sync.
+  // The choice is a device preference, stored apart from progress and never
+  // cleared by "Reset all progress".
+  // ---------------------------------------------------------------------------
+  const THEME_KEY = 'smootheasycoder:theme';
+  const THEME_META = { light: '#faf8f5', dark: '#121110' };
+  const THEME_LABEL = { system: 'Match system', light: 'Light', dark: 'Dark' };
+  const THEME_ICON = { system: 'auto', light: 'sun', dark: 'moon' };
+  const themeQuery = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+  let themeMode = 'system';
+
+  function readThemeMode() {
+    try {
+      const saved = window.localStorage.getItem(THEME_KEY);
+      if (saved === 'light' || saved === 'dark' || saved === 'system') return saved;
+    } catch (err) { /* storage unavailable: fall back to system */ }
+    return 'system';
+  }
+
+  function resolvedTheme(mode) {
+    if (mode === 'light' || mode === 'dark') return mode;
+    return themeQuery && themeQuery.matches ? 'dark' : 'light';
+  }
+
+  function syncThemeUi() {
+    const resolved = resolvedTheme(themeMode);
+    const use = $('#theme-use');
+    if (use) use.setAttribute('href', '#i-' + THEME_ICON[themeMode]);
+    const btn = $('#theme-btn');
+    if (btn) {
+      btn.setAttribute('aria-label', 'Color theme: ' + THEME_LABEL[themeMode]);
+      btn.setAttribute('title', 'Color theme: ' + THEME_LABEL[themeMode]);
+    }
+    $$('input[name="theme-choice"]').forEach(function (input) {
+      input.checked = input.value === themeMode;
+    });
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', THEME_META[resolved]);
+  }
+
+  function applyTheme() {
+    document.documentElement.setAttribute('data-theme', resolvedTheme(themeMode));
+    syncThemeUi();
+  }
+
+  function setThemeMode(mode) {
+    if (mode !== 'system' && mode !== 'light' && mode !== 'dark') return;
+    themeMode = mode;
+    try { window.localStorage.setItem(THEME_KEY, mode); } catch (err) { /* applies for this visit */ }
+    applyTheme();
+  }
+
+  function closeThemeMenu(returnFocus) {
+    const menu = $('#theme-menu');
+    if (!menu || !menu.open) return;
+    menu.open = false;
+    if (returnFocus) {
+      const btn = $('#theme-btn');
+      if (btn) { try { btn.focus(); } catch (err) { /* ignore */ } }
+    }
+  }
+
+  function initTheme() {
+    themeMode = readThemeMode();
+    applyTheme();
+    const menu = $('#theme-menu');
+    const pop = $('#theme-pop');
+    if (pop) {
+      pop.addEventListener('change', function (e) {
+        if (e.target && e.target.name === 'theme-choice') {
+          setThemeMode(e.target.value);
+          closeThemeMenu(true);
+        }
+      });
+    }
+    document.addEventListener('click', function (e) {
+      if (menu && menu.open && !menu.contains(e.target)) closeThemeMenu(false);
+    });
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && menu && menu.open) {
+        e.stopPropagation();
+        closeThemeMenu(true);
+      }
+    });
+    if (themeQuery) {
+      const onChange = function () { if (themeMode === 'system') applyTheme(); };
+      if (typeof themeQuery.addEventListener === 'function') themeQuery.addEventListener('change', onChange);
+      else if (typeof themeQuery.addListener === 'function') themeQuery.addListener(onChange);
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -457,6 +570,7 @@
     }
     $$('.header-nav .nav-link').forEach(function (link) {
       const active = (link.dataset.nav === 'path' && route.view === 'home') ||
+        (link.dataset.nav === 'playground' && route.view === 'playground') ||
         (link.dataset.nav === 'placement' && route.view === 'placement');
       link.classList.toggle('is-active', active);
       if (active) link.setAttribute('aria-current', 'page');
@@ -473,6 +587,7 @@
     const parts = clean.split('/').filter(Boolean);
     if (parts.length === 0) return { view: 'home' };
     if (parts[0] === 'placement' && parts.length === 1) return { view: 'placement' };
+    if (parts[0] === 'playground' && parts.length === 1) return { view: 'playground' };
     if (parts[0] === 'lesson' && parts.length === 2) {
       let id = parts[1];
       try { id = decodeURIComponent(id); } catch (err) { return { view: 'unknown' }; }
@@ -667,6 +782,15 @@
 
       startSection +
 
+      '<section class="section playground-cta" aria-labelledby="playground-cta-title">' +
+      '<div class="playground-cta-card">' +
+      '<span class="playground-cta-icon" aria-hidden="true">' + icon('terminal') + '</span>' +
+      '<div class="playground-cta-text"><h2 id="playground-cta-title">Just want to experiment?</h2>' +
+      '<p>The playground is a free HTML, CSS and JavaScript sandbox with a live preview and console — no checks, no XP, nothing to break. It saves in this browser.</p></div>' +
+      '<a class="btn btn-secondary" href="#/playground">Open playground' + icon('arrow-right') + '</a>' +
+      '</div>' +
+      '</section>' +
+
       '<section class="section" aria-labelledby="path-title">' +
       '<div class="section-head"><h2 id="path-title">Your path</h2>' +
       '<p>' + ALL_LESSONS.length + ' short wins across ' + DATA.units.length + ' units. Finish the HTML and CSS basics, make pages interactive with JavaScript, then build a real storefront.</p></div>' +
@@ -687,7 +811,7 @@
 
       '<footer class="page-footer">' +
       '<div>' +
-      '<p class="footer-brand">' + trackTitle() + ' · v1.2</p>' +
+      '<p class="footer-brand">' + trackTitle() + ' · v1.3</p>' +
       '<p>Every lesson links to the official documentation it teaches from — MDN Web Docs for HTML, CSS and JavaScript, python.org for the planned Python track.</p>' +
       '<p>Progress and code stay in this browser only. Back them up from the progress card above to keep a copy.</p>' +
       '</div>' +
@@ -1822,6 +1946,309 @@
   }
 
   // ---------------------------------------------------------------------------
+  // Playground — a free HTML/CSS/JS sandbox with live preview and console.
+  // No checks or XP; buffers live in state.playground and back up with progress.
+  // ---------------------------------------------------------------------------
+  const PLAYGROUND_TABS = [
+    { id: 'html', label: 'HTML', editorLabel: 'HTML code editor', short: 'HTML', placeholder: 'Write HTML here…' },
+    { id: 'css', label: 'CSS', editorLabel: 'CSS code editor', short: 'CSS', placeholder: 'Write CSS here…' },
+    { id: 'js', label: 'JS', editorLabel: 'JavaScript code editor', short: 'JS', placeholder: 'Write JavaScript here…' }
+  ];
+
+  function playgroundTabMeta(tabId) {
+    return PLAYGROUND_TABS.find(function (t) { return t.id === tabId; }) || PLAYGROUND_TABS[0];
+  }
+
+  function playgroundViewHtml(activeTab) {
+    const meta = playgroundTabMeta(activeTab);
+    const tabsHtml = PLAYGROUND_TABS.map(function (t) {
+      const selected = t.id === activeTab;
+      return '<button type="button" class="tab" role="tab" id="tab-' + t.id + '" aria-selected="' + (selected ? 'true' : 'false') +
+        '" aria-controls="editor-panel" tabindex="' + (selected ? '0' : '-1') + '">' + t.label + '</button>';
+    }).join('');
+
+    return '<div class="playground-shell">' +
+      '<section class="lesson-info" aria-labelledby="playground-title">' +
+      '<div class="lesson-info-inner">' +
+      '<a class="back-link" href="#/">' + icon('arrow-left') + '<span>Path</span></a>' +
+      '<p class="eyebrow">Free sandbox</p>' +
+      '<h1 id="playground-title" tabindex="-1">Playground</h1>' +
+      '<p class="lede">Write any HTML, CSS and JavaScript and watch it run live. No checks, no XP, nothing to get wrong — this scratchpad is saved in this browser.</p>' +
+      '<ul class="playground-tips">' +
+      '<li>' + icon('check') + '<span>Edit the <strong>HTML</strong>, <strong>CSS</strong> and <strong>JS</strong> tabs — they make one page.</span></li>' +
+      '<li>' + icon('check') + '<span><code>console.log()</code> output and errors appear in the Console under the preview.</span></li>' +
+      '<li>' + icon('check') + '<span><kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>Enter</kbd> refreshes the preview right away (it also updates as you pause typing).</span></li>' +
+      '<li>' + icon('check') + '<span>“Reset playground” restores the starter example — and you can undo it.</span></li>' +
+      '</ul>' +
+      '<p class="playground-note">Following the guided path instead? Open the <a href="#/">path</a> — every lesson links to the official docs it teaches from.</p>' +
+      '</div>' +
+      '</section>' +
+
+      '<section class="lesson-workspace" aria-label="Playground workspace">' +
+      '<div class="editor-pane">' +
+      '<div class="pane-head">' +
+      '<div class="editor-tabs" role="tablist" aria-label="Playground files">' +
+      tabsHtml +
+      '</div>' +
+      '<div class="pane-actions">' +
+      '<button type="button" class="btn btn-ghost btn-sm" id="undo-replace" hidden>' + icon('rotate') + ' <span id="undo-replace-label">Undo</span></button>' +
+      '<button type="button" class="btn btn-ghost btn-sm" id="reset-code">' + icon('rotate') + ' Reset playground</button>' +
+      '</div>' +
+      '</div>' +
+      '<div class="editor-panel" id="editor-panel" role="tabpanel" aria-labelledby="tab-' + activeTab + '">' +
+      '<div class="editor-wrap">' +
+      '<div class="editor-gutter" aria-hidden="true"><div class="editor-gutter-inner" id="editor-gutter"></div></div>' +
+      '<div class="editor-code">' +
+      '<label class="sr-only" for="code-editor" id="editor-label">' + escapeHtml(meta.editorLabel) + '</label>' +
+      '<pre class="code-highlight" id="code-highlight" aria-hidden="true"><code id="code-highlight-code"></code></pre>' +
+      '<textarea id="code-editor" class="code-editor" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" wrap="off" aria-describedby="editor-tips" title="Press Esc then Tab to move focus out of the editor"></textarea>' +
+      '</div>' +
+      '</div>' +
+      '</div>' +
+      '<div class="editor-foot">' +
+      '<span class="editor-lang" id="editor-lang">' + meta.short + '</span>' +
+      '<span class="save-state" id="save-state" role="status"></span>' +
+      '<span class="editor-tips" id="editor-tips"><kbd>Tab</kbd> = 2 spaces · <kbd>Esc</kbd> then <kbd>Tab</kbd> leaves the editor · <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>Enter</kbd> refreshes the preview</span>' +
+      '<span class="editor-touch-tip">Edits save and update the preview automatically</span>' +
+      '</div>' +
+      '</div>' +
+
+      '<div class="preview-pane">' +
+      '<div class="pane-head">' +
+      '<h2 class="pane-title">Live preview</h2>' +
+      '<span class="live-indicator"><span class="live-dot" aria-hidden="true"></span>Live</span>' +
+      '</div>' +
+      '<div class="preview-frame-wrap">' +
+      '<iframe id="preview" class="preview-frame" title="Live preview of your code" sandbox="allow-scripts"></iframe>' +
+      '</div>' +
+      '<div class="console-pane" aria-labelledby="console-title">' +
+      '<div class="console-head"><h2 class="pane-title" id="console-title">Console</h2><span class="console-tip">console.log() output</span></div>' +
+      '<div class="console-body" role="log" aria-live="polite" aria-relevant="additions"><ul class="console-output" id="console-output"></ul></div>' +
+      '</div>' +
+      '</div>' +
+      '</section>' +
+      '</div>';
+  }
+
+  function attachPlaygroundHandlers(activeTab) {
+    const view = {
+      playground: true,
+      code: state.playground,
+      activeTab: activeTab,
+      editor: $('#code-editor'),
+      preview: $('#preview'),
+      highlight: $('#code-highlight'),
+      highlightCode: $('#code-highlight-code'),
+      gutter: $('#editor-gutter'),
+      consoleOutput: $('#console-output'),
+      scripted: true,
+      tabs: PLAYGROUND_TABS.map(function (t) { return { id: t.id }; }),
+      lineCount: 0,
+      previewTimer: null,
+      loadResolvers: [],
+      undoSnapshot: null,
+      seq: viewSeq
+    };
+    currentWorkspace = view;
+
+    const editor = view.editor;
+    const previewFrame = view.preview;
+    const undoBtn = $('#undo-replace');
+    const undoLabel = $('#undo-replace-label');
+
+    function syncEditorScroll() {
+      if (!view.highlight) return;
+      view.highlight.scrollTop = editor.scrollTop;
+      view.highlight.scrollLeft = editor.scrollLeft;
+      if (view.gutter) view.gutter.style.transform = 'translateY(' + (-editor.scrollTop) + 'px)';
+    }
+
+    function refreshEditor() {
+      const text = editor.value;
+      if (view.highlightCode) {
+        view.highlightCode.innerHTML = view.activeTab === 'css' ? highlightCss(text) :
+          (view.activeTab === 'js' ? highlightJs(text) : highlightHtml(text));
+      }
+      const lines = text.split('\n').length;
+      if (view.gutter && lines !== view.lineCount) {
+        view.lineCount = lines;
+        let nums = '';
+        for (let k = 1; k <= lines; k++) nums += '<span>' + k + '</span>';
+        view.gutter.innerHTML = nums;
+      }
+      editor.placeholder = playgroundTabMeta(view.activeTab).placeholder;
+      syncEditorScroll();
+    }
+
+    function clearConsole() {
+      view.consoleOutput.innerHTML = '<li class="console-empty">console.log() output appears here.</li>';
+    }
+
+    view.paint = function () {
+      return new Promise(function (resolve) {
+        const timer = setTimeout(function () { resolve(false); }, 1500);
+        view.loadResolvers.push(function () {
+          clearTimeout(timer);
+          resolve(true);
+        });
+        clearConsole();
+        previewFrame.srcdoc = buildSrcDoc(view.code.html || '', view.code.css || '', view.code.js || '');
+      });
+    };
+
+    previewFrame.addEventListener('load', function () {
+      const resolvers = view.loadResolvers.splice(0);
+      resolvers.forEach(function (fn) { fn(true); });
+    });
+
+    view.schedulePreview = function () {
+      clearTimeout(view.previewTimer);
+      view.previewTimer = setTimeout(function () {
+        view.previewTimer = null;
+        if (currentWorkspace === view) view.paint();
+      }, 180);
+    };
+
+    function captureCode() {
+      return { html: view.code.html || '', css: view.code.css || '', js: view.code.js || '' };
+    }
+
+    function rememberUndo(snapshot) {
+      view.undoSnapshot = snapshot;
+      if (undoBtn && undoLabel) {
+        undoLabel.textContent = 'Undo reset';
+        undoBtn.hidden = false;
+      }
+    }
+
+    function clearUndo() {
+      view.undoSnapshot = null;
+      if (undoBtn) undoBtn.hidden = true;
+    }
+
+    function restoreBuffers(next) {
+      view.code.html = next.html || '';
+      view.code.css = next.css || '';
+      view.code.js = next.js || '';
+      editor.value = view.code[view.activeTab] || '';
+      editor.scrollTop = 0;
+      editor.scrollLeft = 0;
+      refreshEditor();
+      view.code[view.activeTab] = editor.value;
+    }
+
+    editor.value = view.code[activeTab] || '';
+    refreshEditor();
+
+    editor.addEventListener('input', function () {
+      view.code[view.activeTab] = editor.value;
+      refreshEditor();
+      clearUndo();
+      setSaveState('Saving…');
+      persistSoon();
+      view.schedulePreview();
+    });
+    editor.addEventListener('scroll', syncEditorScroll, { passive: true });
+    editor.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') {
+        editor.dataset.tabRelease = '1';
+        return;
+      }
+      if (e.key === 'Tab' && !e.shiftKey && editor.dataset.tabRelease !== '1') {
+        e.preventDefault();
+        insertAtCursor(editor, '  ');
+        return;
+      }
+      if (e.key !== 'Tab') editor.dataset.tabRelease = '';
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+        e.preventDefault();
+        view.paint();
+      }
+    });
+    editor.addEventListener('blur', function () { editor.dataset.tabRelease = ''; });
+
+    function switchTab(tab, focusEditor, focusTab) {
+      const known = view.tabs.some(function (t) { return t.id === tab; });
+      if (!known) return;
+      if (tab === view.activeTab) {
+        if (focusEditor) editor.focus();
+        return;
+      }
+      view.code[view.activeTab] = editor.value;
+      view.activeTab = tab;
+      editor.value = view.code[tab] || '';
+      editor.scrollTop = 0;
+      editor.scrollLeft = 0;
+      refreshEditor();
+      view.tabs.forEach(function (t) {
+        const btn = document.getElementById('tab-' + t.id);
+        if (!btn) return;
+        const selected = t.id === tab;
+        btn.setAttribute('aria-selected', selected ? 'true' : 'false');
+        btn.tabIndex = selected ? 0 : -1;
+      });
+      $('#editor-panel').setAttribute('aria-labelledby', 'tab-' + tab);
+      const meta = playgroundTabMeta(tab);
+      $('#editor-label').textContent = meta.editorLabel;
+      $('#editor-lang').textContent = meta.short;
+      if (focusEditor) editor.focus();
+      else if (focusTab) focusEl(document.getElementById('tab-' + tab));
+    }
+
+    const tablist = $('.editor-tabs');
+    tablist.addEventListener('click', function (e) {
+      const btn = e.target.closest('[role="tab"]');
+      if (!btn) return;
+      switchTab(btn.id.replace(/^tab-/, ''), e.detail > 0, e.detail === 0);
+    });
+    tablist.addEventListener('keydown', function (e) {
+      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight' && e.key !== 'Home' && e.key !== 'End') return;
+      e.preventDefault();
+      const ids = view.tabs.map(function (t) { return t.id; });
+      let idx = ids.indexOf(view.activeTab);
+      if (e.key === 'ArrowRight') idx = (idx + 1) % ids.length;
+      else if (e.key === 'ArrowLeft') idx = (idx - 1 + ids.length) % ids.length;
+      else if (e.key === 'Home') idx = 0;
+      else idx = ids.length - 1;
+      switchTab(ids[idx], false, true);
+    });
+
+    $('#reset-code').addEventListener('click', function () {
+      confirmDialog({
+        title: 'Reset playground?',
+        message: 'This replaces your playground HTML, CSS and JavaScript with the starter example. You can undo it right after.',
+        confirmLabel: 'Reset playground'
+      }).then(function (ok) {
+        if (!ok || currentWorkspace !== view) return;
+        const snapshot = captureCode();
+        restoreBuffers(defaultPlayground());
+        rememberUndo(snapshot);
+        saveState();
+        view.paint();
+        showToast('Playground reset to the starter example.');
+        focusEl(editor);
+      });
+    });
+
+    if (undoBtn) {
+      undoBtn.addEventListener('click', function () {
+        if (!view.undoSnapshot || currentWorkspace !== view) return;
+        const prev = view.undoSnapshot;
+        clearUndo();
+        restoreBuffers(prev);
+        saveState();
+        view.paint();
+        showToast('Previous playground code restored.');
+        focusEl(editor);
+      });
+    }
+
+    view.paint();
+    renderHeader(parseRoute());
+    if (storageFailed) setSaveState('Not saved', true);
+  }
+
+  // ---------------------------------------------------------------------------
   // Validation
   // ---------------------------------------------------------------------------
   function splitSelectorList(text) {
@@ -2267,7 +2694,7 @@
       currentWorkspace = null;
     }
     viewSeq += 1;
-    document.body.classList.toggle('is-lesson', route.view === 'lesson');
+    document.body.classList.toggle('is-lesson', route.view === 'lesson' || route.view === 'playground');
 
     if (route.view === 'home') {
       renderHeader(route);
@@ -2285,6 +2712,16 @@
       renderHeader(route);
       document.title = 'Placement test · smootheasycoder';
       renderPlacementRoute();
+      return;
+    }
+
+    if (route.view === 'playground') {
+      renderHeader(route);
+      document.title = 'Playground · smootheasycoder';
+      mainEl.innerHTML = playgroundViewHtml('html');
+      attachPlaygroundHandlers('html');
+      if (!opts.initial) window.scrollTo(0, 0);
+      focusEl($('#playground-title'));
       return;
     }
 
@@ -2378,6 +2815,7 @@
     });
     window.addEventListener('beforeunload', flushAndSave);
     window.addEventListener('pagehide', flushAndSave);
+    initTheme();
     if (!probeStorage()) noteStorageFailure();
     render({ initial: true });
   }

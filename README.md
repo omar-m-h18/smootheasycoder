@@ -19,8 +19,10 @@ Along the way:
 
 - **Placement test** (6 questions) suggests a starting point; you can also pick one yourself.
 - **Live workspace** — instructions beside an editor with instant preview, a console for JavaScript, auto-checked objectives, hints, a worked solution, undo after reset/solution, and remembered tabs/hints.
+- **Playground** — a free HTML/CSS/JS sandbox with live preview and console. No checks, no XP; saved in this browser and included in backups.
+- **Dark mode** — a header control with **Match system**, **Light** and **Dark**. Follows the OS live, remembers your choice, and passes WCAG A/AA contrast in both themes.
 - **Game-like progress** — XP levels, 7 ranks, 6 badges, and a daily practice streak.
-- **Backup** — export/restore progress as JSON.
+- **Backup** — export/restore progress as JSON (including playground code).
 - **Grounded content** — every lesson links to the MDN (or python.org) page it was written from; nothing is invented. Python is marked "coming soon".
 
 ## Run locally
@@ -56,14 +58,15 @@ npm install
 npm test
 ```
 
-265 end-to-end checks in headless Chromium (Playwright): every lesson solution, placement, project gating, the full path, backup/restore, streak rules, storage failure, mobile at 320–390 px, `file://`, sandbox isolation, and axe-core WCAG A/AA scans with no violations.
+326 end-to-end checks in headless Chromium (Playwright): every lesson solution, placement, project gating, the full path, backup/restore, streak rules, storage failure, mobile at 320–390 px, `file://`, sandbox isolation, the playground, theme switching (system/light/dark, persistence, live OS changes), and axe-core WCAG A/AA scans in both themes with no violations.
 
 ## Limits
 
 - Progress is per-browser (backup/restore moves it manually; no accounts or sync).
 - Python is planned, not implemented yet.
-- An infinite loop in learner JavaScript can freeze the tab until it is closed.
-- There is no separate playground — every lesson's code buffers are editable.
+- An infinite loop in learner JavaScript can freeze the tab until it is closed (in lessons and in the playground).
+- The color theme is a per-device preference stored separately from progress — it is not part of the backup file and is kept when you reset progress.
+- The live preview shows your own page as written (usually light), even in dark mode.
 
 ## About
 

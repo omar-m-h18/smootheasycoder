@@ -1,5 +1,5 @@
 /*
- * smootheasycoder — course content (v1.2)
+ * smootheasycoder — course content (v1.3)
  *
  * Every teaching claim in this file is grounded in the official documentation
  * linked from the same lesson (MDN Web Docs for HTML, CSS & JavaScript,

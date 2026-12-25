@@ -5,8 +5,27 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>smootheasycoder — Learn to code, one small win at a time</title>
   <meta name="description" content="smootheasycoder is an interactive coding trainer: short, hands-on HTML, CSS and JavaScript objectives with live preview, project-based wins, and every idea linked to official documentation.">
+  <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#faf8f5">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="smootheasycoder — Learn to code, one small win at a time">
+  <meta property="og:description" content="Interactive HTML, CSS and JavaScript lessons with live preview, small wins and official docs. No signup, free in the browser.">
+  <meta property="og:url" content="https://omar-m-h18.github.io/smootheasycoder/">
+  <meta name="twitter:card" content="summary">
+  <link rel="canonical" href="https://omar-m-h18.github.io/smootheasycoder/">
   <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <script>
+    /* Apply the saved color theme before first paint (no flash of the wrong theme). */
+    (function () {
+      var mode = 'system';
+      try { mode = localStorage.getItem('smootheasycoder:theme') || 'system'; } catch (err) {}
+      if (mode !== 'light' && mode !== 'dark') mode = 'system';
+      var dark = mode === 'dark' || (mode === 'system' && !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches));
+      document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+      var meta = document.querySelector('meta[name="theme-color"]');
+      if (meta) meta.setAttribute('content', dark ? '#121110' : '#faf8f5');
+    })();
+  </script>
   <link rel="stylesheet" href="css/app.css">
 </head>
 <body>
@@ -23,8 +42,35 @@
 
       <nav class="header-nav" aria-label="Primary">
         <a class="nav-link" href="#/" data-nav="path">Path</a>
+        <a class="nav-link" href="#/playground" data-nav="playground">Playground</a>
         <a class="nav-link" href="#/placement" data-nav="placement">Placement</a>
       </nav>
+
+      <details class="theme-menu" id="theme-menu">
+        <summary class="theme-btn" id="theme-btn" aria-label="Color theme: Match system">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use id="theme-use" href="#i-auto"></use></svg>
+        </summary>
+        <div class="theme-pop" id="theme-pop">
+          <p class="theme-pop-title" id="theme-pop-title">Color theme</p>
+          <div class="theme-opts" role="radiogroup" aria-labelledby="theme-pop-title">
+            <label class="theme-opt">
+              <input type="radio" name="theme-choice" value="system" checked>
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-auto"></use></svg>
+              <span>Match system</span>
+            </label>
+            <label class="theme-opt">
+              <input type="radio" name="theme-choice" value="light">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-sun"></use></svg>
+              <span>Light</span>
+            </label>
+            <label class="theme-opt">
+              <input type="radio" name="theme-choice" value="dark">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-moon"></use></svg>
+              <span>Dark</span>
+            </label>
+          </div>
+        </div>
+      </details>
 
       <div class="header-status" id="header-status"></div>
     </div>
@@ -78,6 +124,9 @@
     <symbol id="i-terminal" viewBox="0 0 24 24"><path d="M5 7l4.5 5L5 17"></path><path d="M12 17h7"></path></symbol>
     <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11"></path><path d="M7.5 10.5L12 15l4.5-4.5"></path><path d="M4 19h16"></path></symbol>
     <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 15V4"></path><path d="M7.5 8.5L12 4l4.5 4.5"></path><path d="M4 19h16"></path></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"></circle><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M18.7 5.3l-1.6 1.6M6.9 17.1l-1.6 1.6"></path></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"></path></symbol>
+    <symbol id="i-auto" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"></circle><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor" stroke="none"></path></symbol>
   </svg>
 
   <script src="js/lessons.js"></script>
