@@ -3,23 +3,23 @@
 An interactive, attention-engaging coding trainer that teaches through small objectives, quick wins, and a real project. Write code in the browser, see it run instantly, and collect wins as you go. Every teaching point links to the official documentation it comes from.
 
 - **Primary audience:** students, plus learners at any experience level — including AI-assisted "vibe coders" who want to understand the code they use.
-- **v1 track:** HTML & CSS end-to-end (19 objectives, 250 XP), with a real-world e-commerce storefront project as the capstone. JavaScript and Python are planned next and already sourced from official documentation (MDN JS Guide, python.org tutorial).
-- **No signup, no backend, no API keys, no live AI.** Progress and code live in the browser's `localStorage`.
+- **Path in v1.1:** HTML Foundations → CSS Foundations → JavaScript Foundations → the e-commerce storefront project. **25 objectives, 310 XP.** Python is the next planned track (docs linked, nothing claimed yet).
+- **No signup, no backend, no API keys, no live AI.** Progress and code live in the browser's `localStorage`; a backup/restore file lets you keep them safe.
 
 ## Run it locally
 
-No build step, no npm install, no dependencies.
+No build step and no runtime dependencies.
 
 ```bash
 # Option 1: just open the file
 xdg-open index.html
 
 # Option 2: serve it (recommended, matches production)
-python3 -m http.server 8000
+npm run serve        # or: python3 -m http.server 8000
 # then open http://localhost:8000/
 ```
 
-Keep `index.html`, `css/`, `js/` and `assets/` together, relative paths are used everywhere.
+Keep `index.html`, `css/`, `js/` and `assets/` together; relative paths are used everywhere.
 
 ## Deploy to GitHub Pages (no GitHub Actions)
 
@@ -30,26 +30,29 @@ Keep `index.html`, `css/`, `js/` and `assets/` together, relative paths are used
 
 `.nojekyll` is included so Pages serves files as-is. Because the app uses hash routing (`#/lesson/...`) and relative asset paths, it works from any subpath without configuration.
 
-## What's in v1
+## What's in v1.1
 
 | Unit | Objectives | XP | What you learn |
 | --- | --- | --- | --- |
 | HTML Foundations | 7 lessons | 70 | `h1`, `p`, `a`, `img`, `ul`/`li`, `button`, `header`/`nav`/`main`/`footer` |
 | CSS Foundations | 6 lessons | 60 | first rule, classes, box model, typography, flexbox, `:hover` |
+| JavaScript Foundations | 6 lessons | 60 | `const` + `console.log`, template literals, functions, `querySelector` + `textContent`, `addEventListener("click")`, arrays with `map`/`join` + `innerHTML` |
 | Project: E-commerce storefront | 6 steps | 120 | header, hero, product card, three products, flex/wrap styling, footer |
 
-- **Placement test:** 6 questions, suggests a starting point (HTML Foundations / CSS Foundations / Storefront project). Retake anytime; review links to the docs for missed questions.
-- **Pick your own starting point:** hero CTA reflects your choice; every lesson is open, project steps unlock in order.
-- **Learning workspace:** split instructions + HTML/CSS editor with live preview (sandboxed iframe, scripts disabled), auto-checked objectives, per-lesson starter code, progressive hints, "Reset code", and persistent code/progress.
-- **Game-like progression:** levels every 50 XP with rank titles, 5 badges, success panels with XP and level-up feedback.
-- **Strict content grounding:** every "Official docs" list links the pages the lesson was written from. No hints are generated at runtime; they are curated in `js/lessons.js` and match the docs.
+- **Placement test:** 6 HTML/CSS questions; suggests HTML Foundations, CSS Foundations, or JavaScript Foundations. Retake anytime; missed questions link to the official docs.
+- **Pick your own starting point:** four one-click starts (HTML / CSS / JavaScript / storefront project) or the placement test. Every lesson stays open, so you can revisit; project steps unlock in order.
+- **Learning workspace:** split instructions + editor with live preview, auto-checked objectives, per-lesson starter code, progressive hints, a worked solution once every hint is revealed, "Reset code", line numbers, syntax highlighting for HTML/CSS/JS, and persistent code/progress.
+- **JavaScript lessons really run:** a JS tab, a Console panel under the preview showing `console.log()` output and runtime errors, DOM checks that inspect the running page, click simulation for the events lesson, and source checks for the syntax each lesson teaches.
+- **Game-like progression:** levels every 50 XP with 7 rank titles, 6 badges, a practice streak (days in a row with a newly completed win), and success panels with XP, level-up and badge feedback.
+- **Progress backup:** download a JSON backup and restore it on the same or another browser (validated, with confirmation before replacing existing progress).
+- **Strict content grounding:** every "Official docs" list links the pages the lesson was written from (MDN for HTML/CSS/JS, python.org for the planned Python track). No hints are generated at runtime; they are curated in `js/lessons.js`.
 
 ## UI / UX notes
 
 - Accessible landmarks, skip link, focus moved to the heading on route changes, visible focus rings, AA color contrast, `aria-live` check results, native `<dialog>` confirmations, `prefers-reduced-motion` support.
-- Editor: `Tab` inserts two spaces, `Esc` then `Tab` leaves the editor, `Ctrl`/`Cmd` + `Enter` runs the check; HTML/CSS tabs follow the WAI-ARIA tabs pattern with arrow keys.
-- Mobile: single column, sticky action bar, no horizontal overflow at 390 px.
-- Safety: learner code runs in `<iframe sandbox="allow-same-origin">` with no `allow-scripts`, so only HTML/CSS renders and checks can inspect the DOM.
+- Editor: `Tab` inserts two spaces, `Esc` then `Tab` leaves the editor, `Ctrl`/`Cmd` + `Enter` runs the check; HTML / CSS / JS tabs follow the WAI-ARIA tabs pattern with arrow/Home/End keys.
+- Mobile: single column, sticky action bar, no horizontal overflow down to 320 px.
+- Safety: HTML/CSS lessons render in `<iframe sandbox="allow-same-origin">` with no `allow-scripts`, so scripts never run and checks can read the DOM. JavaScript lessons use `<iframe sandbox="allow-scripts">` **only** — an opaque origin that can't touch the parent page or its `localStorage`; a small trusted harness inside the frame evaluates output/DOM checks and replies via `postMessage`.
 - No living creatures appear anywhere; visuals are geometric icons, a bot logo, and inanimate product illustrations. UI is hand-written CSS with system fonts and inline SVG — no external network requests except doc links you choose to open.
 
 ## Project layout
@@ -61,6 +64,8 @@ js/lessons.js           course content, placement test, badges, ranks
 js/app.js               hash router, views, editor, preview, checks, state
 assets/favicon.svg      robot logo mark
 assets/products/*.svg   product illustrations used in lessons/project
+tests/                  end-to-end checks (dev only — see tests/README.md)
+package.json            dev dependencies for tests only (no runtime deps)
 .nojekyll               disable Jekyll processing on GitHub Pages
 ```
 
@@ -68,24 +73,42 @@ assets/products/*.svg   product illustrations used in lessons/project
 
 All course content lives in `js/lessons.js`. A lesson has:
 
-- `learn` (paragraphs; `` ~code~ `` renders as inline code, `**text**` as bold)
+- `learn` (paragraphs; `` ~code~ `` renders as inline code, `**text**` as bold).
+  Inside prose, a backslash-escaped backtick (`` \` ``) renders as a literal
+  backtick, so template-literal syntax can be shown inside `` ~...~ ``.
 - `steps`, `hints`, `docs` (`{ title, url }` pointing at official docs), `xp`
-- `starter` / `solution` (`{ html, css }`; project steps share `projectBase` and a single persisted buffer)
-- `checks`: declarative checks evaluated against the preview iframe DOM:
-  - `exists`, `count`, `text`, `attr`, `allAttr` (HTML/DOM)
-  - `cssRule` (selector + property exists in a stylesheet rule via CSSOM), `cssComputed` (computed value), `order` (document order)
+- `starter` / `solution` (`{ html, css }`; JavaScript lessons add `"js": true`,
+  `defaultTab: 'js'` and a `js` buffer; project steps share `projectBase` and a
+  single persisted buffer)
+- `checks`: declarative checks evaluated against the preview:
+  - HTML/CSS lessons (parent reads the DOM): `exists`, `count`, `text`, `attr`,
+    `allAttr`, `imagesLoaded`, `cssRule` (selector + property via CSSOM),
+    `cssComputed`, `order`
+  - JavaScript lessons (sandboxed frame + parent): `source` (substring checks on
+    the JS buffer), `output` (console text contains), `domText`, `domCount`,
+    `domExists` (evaluated inside the frame), plus an optional lesson-level
+    `clicks: ['#selector']` that the harness clicks before evaluating.
 
-If you add a teaching claim, link the official page that states it. Keep sources to MDN Web Docs / WHATWG for HTML & CSS and python.org for Python.
+If you add a teaching claim, link the official page that states it. Keep sources to MDN Web Docs / WHATWG for HTML, CSS and JavaScript, and python.org for Python.
 
 ## Verification
 
-Verified on 2026-12-23 with headless Chromium (Playwright) against a local static server and `file://`:
+Run the checks yourself:
 
-- 144 checks passed across home, lessons, placement, project, reset flow, mobile (390 px) and persistence — including every lesson's solution passing its own checks, XP total 250, level 6, badge states, locked-step redirects, preview reload keeping scroll position, and no console errors or failed requests.
-- axe-core WCAG 2.1 A/AA scans returned no violations on home, a lesson, placement result, completed home, and mobile home/lesson.
+```bash
+npm install
+npm test
+```
 
-## Known limits (v1)
+Verified on 2026-12-25 with headless Chromium (Playwright) against a local static server and `file://`:
 
-- Progress is per-browser; clearing site data or another device starts fresh.
-- JavaScript and Python tracks are shown as "coming soon" with official source links only.
+- **219 checks passed** across home, static lessons, JavaScript lessons (console, errors, source/DOM/output checks, click events, sandbox isolation), placement, project gating, the full 25-lesson path (310 XP, level 7, all badges reachable), backup/restore, streak rules, malformed routes, storage failures, mobile (390 px and 320 px), and `file://`.
+- Every lesson's solution passes its own checks; axe-core WCAG 2.1 A/AA scans report no violations on home (fresh and complete), static and JavaScript lessons, placement, and mobile views.
+
+## Known limits (v1.1)
+
+- Progress is per-browser. Backup/restore moves it manually; there is no account or sync.
+- Python is shown as "coming soon" with its official source link only.
+- Learner JavaScript runs in the page's renderer; an infinite loop in learner code can freeze the tab until it is closed (same as most in-browser editors).
+- There is no free-play playground yet — experimentation happens inside lessons (code and CSS/JS tabs are editable in every lesson).
 - Images are local SVGs; lessons expect the `assets/products/` paths shown in the tasks.
