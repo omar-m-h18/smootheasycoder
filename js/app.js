@@ -96,7 +96,8 @@
       startAt: null,   // lessonId the learner chose (or was placed) to start at
       choseStart: false, // true once the learner explicitly picked a starting point
       lastLessonId: null,
-      streak: { count: 0, best: 0, last: null } // completed-win days in a row; last = local YYYY-MM-DD
+      streak: { count: 0, best: 0, last: null }, // completed-win days in a row; last = local YYYY-MM-DD
+      context: {} // lessonId -> { tab, hints } — remembered editor tab and revealed hint count
     };
   }
 
@@ -167,6 +168,20 @@
     fresh.choseStart = parsed.choseStart === true;
     fresh.lastLessonId = typeof parsed.lastLessonId === 'string' && LESSON_INDEX.has(parsed.lastLessonId) ? parsed.lastLessonId : null;
     fresh.streak = normalizeStreak(parsed.streak);
+
+    if (parsed.context && typeof parsed.context === 'object') {
+      ALL_LESSONS.forEach(function (lesson) {
+        const entry = parsed.context[lesson.id];
+        if (!entry || typeof entry !== 'object') return;
+        const tabs = ['html', 'css'].concat(lesson.js ? ['js'] : []);
+        const tab = typeof entry.tab === 'string' && tabs.indexOf(entry.tab) !== -1 ? entry.tab : null;
+        const hintsTotal = (lesson.hints || []).length;
+        const hints = typeof entry.hints === 'number' && isFinite(entry.hints)
+          ? Math.max(0, Math.min(hintsTotal, Math.floor(entry.hints)))
+          : 0;
+        if (tab || hints > 0) fresh.context[lesson.id] = { tab: tab, hints: hints };
+      });
+    }
     return fresh;
   }
 
@@ -182,17 +197,71 @@
 
   let state = loadState();
   let saveTimer = null;
+  let storageFailed = false;
+  let storageToastShown = false;
+
+  function setSaveState(text, isError) {
+    const el = $('#save-state');
+    if (!el) return;
+    el.textContent = text || '';
+    el.classList.toggle('is-error', !!isError);
+  }
+
+  function updateStorageWarning() {
+    const el = $('#storage-warning');
+    if (el) el.hidden = !storageFailed;
+  }
+
+  function noteStorageFailure() {
+    const first = !storageFailed;
+    storageFailed = true;
+    updateStorageWarning();
+    setSaveState('Not saved', true);
+    if (first && !storageToastShown) {
+      storageToastShown = true;
+      showToast('This browser blocked saving — back up your progress before you leave.');
+    }
+  }
 
   function saveState() {
     clearTimeout(saveTimer);
     saveTimer = null;
-    try { window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); }
-    catch (err) { /* storage unavailable: progress stays in memory for this visit */ }
+    try {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      storageFailed = false;
+      updateStorageWarning();
+      setSaveState('Saved');
+      return true;
+    } catch (err) {
+      noteStorageFailure();
+      return false;
+    }
+  }
+
+  function probeStorage() {
+    try {
+      const key = STORAGE_KEY + ':probe';
+      window.localStorage.setItem(key, '1');
+      window.localStorage.removeItem(key);
+      return true;
+    } catch (err) {
+      return false;
+    }
   }
 
   function persistSoon() {
     clearTimeout(saveTimer);
     saveTimer = setTimeout(function () { saveTimer = null; saveState(); }, 300);
+  }
+
+  /* Remember small per-lesson UI context (last editor tab, revealed hint count). */
+  function updateLessonContext(lessonId, patch) {
+    const cur = state.context[lessonId] || { tab: null, hints: 0 };
+    state.context[lessonId] = {
+      tab: patch.tab || cur.tab || null,
+      hints: typeof patch.hints === 'number' ? patch.hints : (cur.hints || 0)
+    };
+    persistSoon();
   }
 
   // ---------------------------------------------------------------------------
@@ -511,6 +580,13 @@
     const remaining = maxed ? 0 : XP_PER_LEVEL - (xp % XP_PER_LEVEL);
     const placement = state.placement && state.placement.done ? state.placement : null;
     const placedLesson = placement ? lessonById(placement.lessonId) : null;
+    const hasStarted = doneCount > 0 || !!state.lastLessonId || !!state.placement || !!state.choseStart;
+    const storageWarning = storageFailed
+      ? '<div class="storage-warning" id="storage-warning" role="status">' +
+        '<p><strong>Progress isn\'t being saved in this browser.</strong> Keep this tab open, and back up your progress before you leave — or check your browser\'s storage settings.</p>' +
+        '<button type="button" class="btn btn-secondary btn-sm" data-action="export-progress">' + icon('download') + ' Back up progress</button>' +
+        '</div>'
+      : '';
 
     let ctaHref = '#/lesson/project-footer';
     let ctaLabel = 'Review your storefront';
@@ -540,7 +616,22 @@
         '<a href="#/placement">Review the result</a></span></p>'
       : '';
 
+    const startSection = hasStarted
+      ? '<section class="section" aria-labelledby="start-title">' +
+        '<details class="start-details">' +
+        '<summary><span class="start-summary-title" id="start-title">Change starting point</span>' +
+        '<span class="start-summary-hint">Jump to another place — your progress stays.</span></summary>' +
+        '<div class="start-details-body"><div class="start-grid">' + startCards + '</div></div>' +
+        '</details>' +
+        '</section>'
+      : '<section class="section" aria-labelledby="start-title">' +
+        '<div class="section-head"><h2 id="start-title">Pick your starting point</h2>' +
+        '<p>Take the placement test for a suggestion, or jump in wherever feels right. Lessons stay open, so you can revisit any of them anytime.</p></div>' +
+        '<div class="start-grid">' + startCards + '</div>' +
+        '</section>';
+
     return '<div class="page">' +
+      storageWarning +
       '<section class="hero" aria-labelledby="hero-title">' +
       '<div class="hero-copy">' +
       '<p class="eyebrow">Interactive coding path</p>' +
@@ -566,14 +657,15 @@
       '<div><dt>Streak <span class="sr-only">— days in a row with a completed win</span></dt><dd>' + streakDays + ' <span class="of">' + (streakDays === 1 ? 'day' : 'days') + '</span></dd></div>' +
       '</dl>' +
       placementNote +
+      '<div class="level-tools">' +
+      '<button type="button" class="btn btn-secondary btn-sm" data-action="export-progress">' + icon('download') + ' Back up progress</button>' +
+      '<button type="button" class="btn btn-ghost btn-sm" data-action="import-progress">' + icon('upload') + ' Restore progress</button>' +
+      '</div>' +
+      '<input type="file" id="import-file" class="sr-only" accept=".json,application/json" tabindex="-1" aria-hidden="true">' +
       '</aside>' +
       '</section>' +
 
-      '<section class="section" aria-labelledby="start-title">' +
-      '<div class="section-head"><h2 id="start-title">Pick your starting point</h2>' +
-      '<p>Take the placement test for a suggestion, or jump in wherever feels right. Lessons stay open, so you can revisit any of them anytime.</p></div>' +
-      '<div class="start-grid">' + startCards + '</div>' +
-      '</section>' +
+      startSection +
 
       '<section class="section" aria-labelledby="path-title">' +
       '<div class="section-head"><h2 id="path-title">Your path</h2>' +
@@ -595,16 +687,11 @@
 
       '<footer class="page-footer">' +
       '<div>' +
-      '<p class="footer-brand">' + trackTitle() + ' · v1.1</p>' +
+      '<p class="footer-brand">' + trackTitle() + ' · v1.2</p>' +
       '<p>Every lesson links to the official documentation it teaches from — MDN Web Docs for HTML, CSS and JavaScript, python.org for the planned Python track.</p>' +
-      '<p>Progress and code are saved only in this browser. Back up your progress to keep it safe.</p>' +
+      '<p>Progress and code stay in this browser only. Back them up from the progress card above to keep a copy.</p>' +
       '</div>' +
-      '<div class="footer-tools">' +
-      '<button type="button" class="btn btn-ghost btn-sm" data-action="export-progress">' + icon('download') + ' Back up progress</button>' +
-      '<button type="button" class="btn btn-ghost btn-sm" data-action="import-progress">' + icon('upload') + ' Restore progress</button>' +
-      '<button type="button" class="btn btn-ghost btn-sm" data-action="reset-all">' + icon('rotate') + ' Reset all progress</button>' +
-      '</div>' +
-      '<input type="file" id="import-file" class="sr-only" accept=".json,application/json" tabindex="-1" aria-hidden="true">' +
+      '<button type="button" class="btn btn-ghost btn-sm footer-reset" data-action="reset-all">' + icon('rotate') + ' Reset all progress</button>' +
       '</footer>' +
       '</div>';
   }
@@ -613,14 +700,54 @@
   // Placement test
   // ---------------------------------------------------------------------------
   let placementUi = { active: false, index: 0, answers: [] };
+  const PLACEMENT_DRAFT_KEY = STORAGE_KEY + ':placement-draft';
+
+  function savePlacementDraft() {
+    if (!placementUi.active) return;
+    try {
+      window.sessionStorage.setItem(PLACEMENT_DRAFT_KEY, JSON.stringify({ index: placementUi.index, answers: placementUi.answers }));
+    } catch (err) { /* session storage unavailable: the draft stays in memory */ }
+  }
+
+  function clearPlacementDraft() {
+    try { window.sessionStorage.removeItem(PLACEMENT_DRAFT_KEY); } catch (err) { /* ignore */ }
+  }
+
+  function loadPlacementDraft() {
+    try {
+      const raw = window.sessionStorage.getItem(PLACEMENT_DRAFT_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      const qs = DATA.placement.questions;
+      if (!parsed || typeof parsed.index !== 'number' || !Array.isArray(parsed.answers)) return null;
+      const index = Math.floor(parsed.index);
+      if (index < 0 || index >= qs.length) return null;
+      const answers = qs.map(function (q, i) {
+        const a = parsed.answers[i];
+        return typeof a === 'number' && a >= 0 && a < q.options.length ? a : null;
+      });
+      if (answers.every(function (a) { return a == null; })) return null;
+      return { index: index, answers: answers };
+    } catch (err) {
+      return null;
+    }
+  }
 
   function renderPlacementRoute() {
     placementUi = { active: false, index: 0, answers: [] };
     if (state.placement && state.placement.done) {
+      clearPlacementDraft();
       renderPlacementResult(state.placement, false);
-    } else {
-      renderPlacementIntro();
+      return;
     }
+    const draft = loadPlacementDraft();
+    if (draft) {
+      placementUi = { active: true, index: draft.index, answers: draft.answers };
+      drawPlacement();
+      showToast('Placement test resumed where you left off.');
+      return;
+    }
+    renderPlacementIntro();
   }
 
   function renderPlacementIntro() {
@@ -646,6 +773,7 @@
     const btn = $('#placement-start');
     if (btn) {
       btn.addEventListener('click', function () {
+        clearPlacementDraft();
         placementUi = { active: true, index: 0, answers: new Array(total).fill(null) };
         drawPlacement();
       });
@@ -698,6 +826,7 @@
     form.addEventListener('change', function (e) {
       if (e.target && e.target.name === 'answer') {
         placementUi.answers[i] = Number(e.target.value);
+        savePlacementDraft();
         nextBtn.disabled = false;
         $$('.choice', form).forEach(function (label) {
           const input = label.querySelector('input');
@@ -710,11 +839,13 @@
       if (placementUi.answers[i] == null) return;
       if (isLast) { finishPlacement(); return; }
       placementUi.index = i + 1;
+      savePlacementDraft();
       drawPlacement();
     });
     if (backBtn) {
       backBtn.addEventListener('click', function () {
         placementUi.index = Math.max(0, i - 1);
+        savePlacementDraft();
         drawPlacement();
       });
     }
@@ -734,6 +865,7 @@
     const total = qs.length;
     const band = DATA.placement.bands.find(function (b) { return score <= b.max; }) || DATA.placement.bands[DATA.placement.bands.length - 1];
     state.placement = { done: true, score: score, total: total, lessonId: band.lessonId, unitId: band.unitId, missed: missed };
+    clearPlacementDraft();
     saveState();
     placementUi.active = false;
     renderHeader(parseRoute());
@@ -785,6 +917,7 @@
     const retake = $('#placement-retake');
     if (retake) {
       retake.addEventListener('click', function () {
+        clearPlacementDraft();
         placementUi = { active: true, index: 0, answers: new Array(qs.length).fill(null) };
         drawPlacement();
       });
@@ -872,6 +1005,7 @@
       '<p class="eyebrow">' + escapeHtml(label) + '</p>' +
       '<h1 id="lesson-title" tabindex="-1">' + escapeHtml(lesson.title) + '</h1>' +
       (completed ? '<p class="done-note">' + icon('check') + ' Completed — nice work.</p>' : '') +
+      '<a class="jump-link" id="jump-to-editor" href="#code-editor">' + icon('arrow-right') + '<span>Jump to code editor</span></a>' +
       '<div class="goal-card">' +
       '<span class="goal-icon" aria-hidden="true">' + icon('flag') + '</span>' +
       '<div><p class="goal-label">Your win</p><p class="goal-text">' + md(lesson.win) + '</p></div>' +
@@ -908,7 +1042,10 @@
       '<div class="editor-tabs" role="tablist" aria-label="Code files">' +
       tabsHtml +
       '</div>' +
+      '<div class="pane-actions">' +
+      '<button type="button" class="btn btn-ghost btn-sm" id="undo-replace" hidden>' + icon('rotate') + ' <span id="undo-replace-label">Undo</span></button>' +
       '<button type="button" class="btn btn-ghost btn-sm" id="reset-code">' + icon('rotate') + ' Reset code</button>' +
+      '</div>' +
       '</div>' +
       '<div class="editor-panel" id="editor-panel" role="tabpanel" aria-labelledby="tab-' + activeTab + '">' +
       '<div class="editor-wrap">' +
@@ -922,6 +1059,7 @@
       '</div>' +
       '<div class="editor-foot">' +
       '<span class="editor-lang" id="editor-lang">' + labelCode + '</span>' +
+      '<span class="save-state" id="save-state" role="status"></span>' +
       '<span class="editor-tips" id="editor-tips"><kbd>Tab</kbd> = 2 spaces · <kbd>Esc</kbd> then <kbd>Tab</kbd> leaves the editor · <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>Enter</kbd> checks</span>' +
       '<span class="editor-touch-tip">Tap <strong>Check my work</strong> to verify your code</span>' +
       '</div>' +
@@ -1322,6 +1460,49 @@
     const previewFrame = view.preview;
     const desk = $('.lesson-info');
 
+    // --- undo for whole-code replacements (reset / solution)
+    let undoSnapshot = null;
+    const undoBtn = $('#undo-replace');
+    const undoLabel = $('#undo-replace-label');
+
+    function captureCode() {
+      return { html: view.code.html || '', css: view.code.css || '', js: view.scripted ? (view.code.js || '') : null };
+    }
+
+    function rememberUndo(label, snapshot) {
+      undoSnapshot = snapshot;
+      if (undoBtn && undoLabel) {
+        undoLabel.textContent = label;
+        undoBtn.hidden = false;
+      }
+    }
+
+    function clearUndo() {
+      undoSnapshot = null;
+      if (undoBtn) undoBtn.hidden = true;
+    }
+
+    function restoreBuffers(next) {
+      view.code.html = next.html || '';
+      view.code.css = next.css || '';
+      if (view.scripted) view.code.js = next.js || '';
+      editor.value = view.code[view.activeTab] || '';
+      editor.scrollTop = 0;
+      editor.scrollLeft = 0;
+      refreshEditor();
+      view.code[view.activeTab] = editor.value;
+    }
+
+    // --- "Jump to code editor" (shown when the layout stacks on narrow screens)
+    const jumpLink = $('#jump-to-editor');
+    if (jumpLink) {
+      jumpLink.addEventListener('click', function (e) {
+        e.preventDefault();
+        try { editor.scrollIntoView({ block: 'center' }); } catch (err) { editor.scrollIntoView(); }
+        focusEl(editor);
+      });
+    }
+
     // --- editor decoration helpers (line numbers + syntax highlighting)
     function placeholderFor(tab) {
       if (tab === 'js') return 'Write your JavaScript here…';
@@ -1418,6 +1599,8 @@
     editor.addEventListener('input', function () {
       view.code[view.activeTab] = editor.value;
       refreshEditor();
+      clearUndo();
+      setSaveState('Saving…');
       persistSoon();
       onCodeChanged();
       view.schedulePreview();
@@ -1467,6 +1650,7 @@
       const meta = tabMeta(lesson, tab);
       $('#editor-label').textContent = meta.editorLabel;
       $('#editor-lang').textContent = meta.short;
+      updateLessonContext(lesson.id, { tab: tab });
       if (focusEditor) editor.focus();
       else if (focusTab) focusEl(document.getElementById('tab-' + tab));
     }
@@ -1490,12 +1674,13 @@
       switchTab(ids[idx], false, true);
     });
 
-    // --- hints
+    // --- hints (revealed hints are remembered per lesson)
     const hintBtn = $('#hint-btn');
     const hintList = $('#hint-list');
     const hintFoot = $('#hint-foot');
     const solutionRow = $('#solution-row');
-    hintBtn.addEventListener('click', function () {
+
+    function revealHint(record) {
       const hints = lesson.hints || [];
       if (view.hintIndex >= hints.length) return;
       const li = document.createElement('li');
@@ -1511,7 +1696,13 @@
       } else {
         hintBtn.innerHTML = icon('hint') + ' Show another hint';
       }
-    });
+      if (record) updateLessonContext(lesson.id, { hints: view.hintIndex });
+    }
+
+    hintBtn.addEventListener('click', function () { revealHint(true); });
+
+    const savedHints = (state.context[lesson.id] && state.context[lesson.id].hints) || 0;
+    for (let h = 0; h < savedHints; h++) revealHint(false);
 
     // --- worked solution (offered after every hint has been revealed)
     const solutionBtn = $('#solution-btn');
@@ -1525,6 +1716,7 @@
           danger: false
         }).then(function (ok) {
           if (!ok || currentWorkspace !== view) return;
+          const snapshot = captureCode();
           const solution = lesson.solution || { html: '', css: '', js: '' };
           view.code.html = solution.html || '';
           view.code.css = solution.css || '';
@@ -1534,6 +1726,7 @@
           editor.scrollLeft = 0;
           refreshEditor();
           view.previewScroll = 0;
+          rememberUndo('Undo solution', snapshot);
           saveState();
           const resultEl = $('#check-result');
           if (resultEl) resultEl.innerHTML = '';
@@ -1557,6 +1750,7 @@
         confirmLabel: 'Reset code'
       }).then(function (ok) {
         if (!ok || currentWorkspace !== view) return;
+        const snapshot = captureCode();
         const starter = isProject ? DATA.projectBase : (lesson.starter || { html: '', css: '', js: '' });
         view.code.html = starter.html || '';
         view.code.css = starter.css || '';
@@ -1567,6 +1761,7 @@
         refreshEditor();
         view.code[view.activeTab] = editor.value;
         view.previewScroll = 0;
+        rememberUndo('Undo reset', snapshot);
         saveState();
         const resultEl = $('#check-result');
         if (resultEl) resultEl.innerHTML = '';
@@ -1575,6 +1770,24 @@
         showToast('Starter code restored.');
       });
     });
+
+    // --- undo the last reset / solution replacement
+    if (undoBtn) {
+      undoBtn.addEventListener('click', function () {
+        if (!undoSnapshot || currentWorkspace !== view) return;
+        const prev = undoSnapshot;
+        clearUndo();
+        restoreBuffers(prev);
+        view.previewScroll = 0;
+        saveState();
+        const resultEl = $('#check-result');
+        if (resultEl) resultEl.innerHTML = '';
+        renderActionButtons(view, isDone(lesson.id) ? 'completed' : 'default');
+        view.paint();
+        showToast('Previous code restored.');
+        focusEl(editor);
+      });
+    }
 
     // --- action bar buttons
     const actionBar = $('#action-buttons');
@@ -1588,6 +1801,7 @@
     view.paint();
     renderActionButtons(view, isDone(lesson.id) ? 'completed' : 'default');
     renderHeader(parseRoute());
+    if (storageFailed) setSaveState('Not saved', true);
     if (desk) desk.scrollTop = 0;
   }
 
@@ -1958,6 +2172,7 @@
     }).then(function (ok) {
       if (!ok) return;
       state = defaultState();
+      clearPlacementDraft();
       saveState();
       placementUi = { active: false, index: 0, answers: [] };
       showToast('All progress cleared.');
@@ -2003,6 +2218,7 @@
       const hasProgress = Object.keys(state.completed).length > 0 || Object.keys(state.code).length > 0 || !!state.placement;
       function applyImport() {
         state = next;
+        clearPlacementDraft();
         saveState();
         placementUi = { active: false, index: 0, answers: [] };
         render();
@@ -2093,7 +2309,11 @@
       if (!state.startAt) state.startAt = lesson.id;
       saveState();
       const code = codeForLesson(lesson);
-      const activeTab = lesson.defaultTab === 'css' ? 'css' : ((lesson.defaultTab === 'js' && lesson.js) ? 'js' : 'html');
+      const savedCtx = state.context[lesson.id] || null;
+      const lessonTabIds = lessonTabs(lesson).map(function (t) { return t.id; });
+      const activeTab = savedCtx && lessonTabIds.indexOf(savedCtx.tab) !== -1
+        ? savedCtx.tab
+        : (lesson.defaultTab === 'css' ? 'css' : ((lesson.defaultTab === 'js' && lesson.js) ? 'js' : 'html'));
       document.title = lesson.title + ' · smootheasycoder';
       mainEl.innerHTML = lessonViewHtml(lesson, unit, activeTab);
       attachLessonHandlers(lesson, unit, code, activeTab);
@@ -2158,6 +2378,7 @@
     });
     window.addEventListener('beforeunload', flushAndSave);
     window.addEventListener('pagehide', flushAndSave);
+    if (!probeStorage()) noteStorageFailure();
     render({ initial: true });
   }
 

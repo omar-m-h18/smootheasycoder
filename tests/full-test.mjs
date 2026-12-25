@@ -93,7 +93,11 @@ async function waitResult(page) {
 
 async function loadLesson(page, id) {
   await page.goto(BASE + '#/lesson/' + id, { waitUntil: 'domcontentloaded' });
+  await page.waitForFunction((h) => location.hash === h, '#/lesson/' + id);
   await page.waitForSelector('#code-editor');
+  // A hash-only navigation renders on hashchange; wait one frame so the
+  // previous lesson's DOM is replaced before callers interact with it.
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
 }
 
 async function revealSolution(page, id) {
@@ -150,7 +154,9 @@ try {
     check((await page.textContent('.level-stats')).includes('Streak'), 'home level card shows streak stat');
     check(/0\s*days/.test((await page.locator('.level-stats').innerText()).replace(/\n+/g, ' ')), 'fresh streak is 0 days', (await page.locator('.level-stats').innerText()).replace(/\n+/g, ' '));
     check((await page.textContent('#path-title')).length > 0 && (await page.locator('#path-title').locator('xpath=..').innerText()).includes('25 short wins across 4 units'), 'path copy uses dynamic counts', await page.locator('#path-title').locator('xpath=..').innerText());
-    check((await page.locator('.footer-tools .btn').count()) === 3, 'footer has backup, restore, reset buttons');
+    check((await page.locator('.footer-tools .btn').count()) === 0, 'home footer no longer duplicates the backup tools');
+    check((await page.locator('.level-tools .btn').count()) === 2, 'progress card has backup and restore buttons');
+    check((await page.locator('.page-footer .footer-reset').count()) === 1, 'reset all stays in the footer');
     check((await page.locator('.upcoming-card').count()) === 1 && (await page.textContent('.upcoming-card')).includes('Python'), 'whats next lists Python only');
     check((await page.textContent('#header-status')).includes('LV 1'), 'header shows LV 1');
     check((await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)), 'desktop home has no horizontal overflow');
@@ -603,6 +609,13 @@ try {
     await p2.click('[data-action="check"]');
     const r2 = await waitResult(p2);
     check(r2.pass, 'works when localStorage is unavailable (in-memory)');
+    await sleep(400);
+    check(/Not saved/.test(await p2.innerText('#save-state')), 'storage failure shows a Not saved status in the editor footer', await p2.innerText('#save-state'));
+    check(await p2.locator('#save-state').evaluate((el) => el.classList.contains('is-error')), 'unsaved status is marked as an error state');
+    await p2.goto(BASE + '#/', { waitUntil: 'domcontentloaded' });
+    await p2.waitForSelector('#hero-title');
+    check(await p2.locator('#storage-warning').isVisible(), 'home shows a storage warning when saving is blocked');
+    check(/isn't being saved/.test(await p2.innerText('#storage-warning')), 'storage warning explains that saving is off', await p2.innerText('#storage-warning'));
     await ctx2.close();
     // corrupt storage
     const ctx3 = await browser.newContext({ viewport: { width: 1366, height: 900 } });
@@ -647,6 +660,15 @@ try {
     }
     await page.goto(BASE + '#/lesson/html-heading', { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('#code-editor');
+    check(await page.locator('.header-nav').isVisible(), '390px header nav is visible (not hidden)');
+    check((await page.locator('.header-nav .nav-link').count()) === 2 && await page.locator('.header-nav a[href="#/placement"]').isVisible(), '390px Path and Placement header links stay reachable');
+    const navHs = await page.locator('.header-nav .nav-link').evaluateAll((els) => els.map((el) => el.getBoundingClientRect().height));
+    check(navHs.every((h) => h >= 40), '390px header nav links are at least 40px tall', JSON.stringify(navHs));
+    check(await page.locator('#jump-to-editor').isVisible(), '390px lesson shows a Jump to code editor link');
+    await page.click('#jump-to-editor');
+    check((await page.evaluate(() => document.activeElement && document.activeElement.id)) === 'code-editor', 'Jump to code editor focuses the editor');
+    const btnH = await page.locator('#action-buttons .btn').first().evaluate((el) => el.getBoundingClientRect().height);
+    check(btnH >= 44, '390px action buttons are at least 44px tall', btnH);
     await page.fill('#code-editor', '<h1>Mobile win</h1>');
     await page.click('[data-action="check"]');
     const mr = await waitResult(page);
@@ -668,7 +690,22 @@ try {
       const ov = await s.page.evaluate(() => ({ sw: document.documentElement.scrollWidth, iw: window.innerWidth }));
       check(ov.sw <= ov.iw + 1, '320px ' + h + ' has no horizontal overflow', JSON.stringify(ov));
     }
+    check(await s.page.locator('.header-nav').isVisible() && await s.page.locator('.header-nav a[href="#/placement"]').isVisible(), '320px header navigation stays visible');
+    check(await s.page.locator('#jump-to-editor').isVisible(), '320px lesson shows Jump to code editor');
     await s.ctx.close();
+
+    // 320x480: placement actions stay reachable (sticky) while choosing
+    const tiny = await newPage({ viewport: { width: 320, height: 480 } });
+    await tiny.page.goto(BASE + '#/placement', { waitUntil: 'domcontentloaded' });
+    await tiny.page.click('#placement-start');
+    await tiny.page.waitForSelector('#placement-next');
+    const sticky = await tiny.page.evaluate(() => {
+      const b = document.querySelector('#placement-next').getBoundingClientRect();
+      return { pos: getComputedStyle(document.querySelector('.placement-actions')).position, bottom: Math.round(b.bottom), vh: innerHeight };
+    });
+    check(sticky.pos === 'sticky', '320x480 placement actions are sticky', JSON.stringify(sticky));
+    check(sticky.bottom <= sticky.vh + 1, '320x480 placement Next button is within the viewport', JSON.stringify(sticky));
+    await tiny.ctx.close();
   }
 
   // ===================================================================== K. file:// smoke
@@ -692,6 +729,109 @@ try {
     await sleep(500);
     check((await page.locator('#console-output').count()) === 1, 'file:// JS lesson renders with console');
     check(errs.length === 0, 'file:// has no page errors', errs.join(' ;; '));
+    await ctx.close();
+  }
+
+  // ===================================================================== L. v1.2 quality-of-life
+  section('L. v1.2 quality-of-life');
+  {
+    const { ctx, page, errors } = await newPage({ viewport: { width: 1366, height: 900 } });
+    // fresh home: start grid shown directly
+    await page.goto(BASE + '#/', { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('#hero-title');
+    check(await page.locator('.start-grid').first().isVisible(), 'fresh home shows the starting-point grid directly');
+    check((await page.locator('.start-details').count()) === 0, 'fresh home has no collapsed start disclosure');
+    // seed a win
+    await loadLesson(page, 'html-heading');
+    await page.fill('#code-editor', '<h1>My first heading</h1>');
+    await page.click('[data-action="check"]');
+    let r = await waitResult(page);
+    check(r.pass, 'seeded a win for returning-learner checks');
+    // returning home: start options collapse behind a labelled disclosure
+    await page.goto(BASE + '#/', { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('#hero-title');
+    check((await page.locator('.start-details summary').count()) === 1, 'returning learner gets a collapsed Change starting point disclosure');
+    check(/Change starting point/.test(await page.locator('.start-details summary').innerText()), 'disclosure is labelled Change starting point', await page.locator('.start-details summary').innerText());
+    check(await page.locator('.start-details .start-grid').isHidden(), 'start options are collapsed for returning learners');
+    await page.click('.start-details summary');
+    check(await page.locator('.start-details .start-option').first().isVisible() && (await page.locator('.start-details .start-option').count()) === 5, 'expanding shows all 5 start options');
+    check(await page.locator('.header-nav a[href="#/placement"]').isVisible(), 'desktop header keeps Placement visible');
+    await runAxe(page, 'home returning');
+    // undo code reset
+    await loadLesson(page, 'html-heading');
+    await page.fill('#code-editor', '<h1>My own work</h1>');
+    await page.click('#reset-code');
+    await page.click('#dialog-confirm');
+    await page.waitForFunction(() => /Starter code restored/.test(document.querySelector('#toast-region').textContent), null, { timeout: 3000 });
+    check((await page.inputValue('#code-editor')).includes('Write your heading below'), 'reset returns the starter');
+    check(await page.locator('#undo-replace').isVisible() && /Undo reset/.test(await page.locator('#undo-replace').innerText()), 'reset offers an Undo reset button');
+    await page.click('#undo-replace');
+    check((await page.inputValue('#code-editor')) === '<h1>My own work</h1>', 'Undo reset restores the previous code', await page.inputValue('#code-editor'));
+    check(await page.locator('#undo-replace').isHidden(), 'undo button hides after use');
+    // undo solution replacement
+    await revealSolution(page, 'html-heading');
+    check(await page.locator('#undo-replace').isVisible() && /Undo solution/.test(await page.locator('#undo-replace').innerText()), 'loading a solution offers Undo solution');
+    await page.click('#undo-replace');
+    check((await page.inputValue('#code-editor')) === '<h1>My own work</h1>', 'Undo solution restores the previous code', await page.inputValue('#code-editor'));
+    // typing clears the pending undo
+    await page.fill('#code-editor', '<h1>Edited after undo</h1>');
+    check(await page.locator('#undo-replace').isHidden(), 'editing clears the pending undo');
+    // remembered hints + editor tab
+    await loadLesson(page, 'html-paragraph');
+    await page.click('#hint-btn');
+    await page.click('#tab-css');
+    await sleep(450);
+    const ctxBefore = await page.evaluate(() => JSON.parse(localStorage.getItem('smootheasycoder:v1')).context['html-paragraph']);
+    check(ctxBefore && ctxBefore.hints === 1 && ctxBefore.tab === 'css', 'hint count and active tab persist in state.context', JSON.stringify(ctxBefore));
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('#code-editor');
+    check((await page.getAttribute('#tab-css', 'aria-selected')) === 'true', 'reload restores the last editor tab (CSS)');
+    check((await page.locator('#hint-list li').count()) === 1 && await page.locator('#hint-list').isVisible(), 'reload restores 1 revealed hint');
+    check((await page.locator('#hint-btn').innerText()).includes('Show another hint'), 'hint button continues from the restored count');
+    // reset all clears remembered context and returns lesson defaults
+    await page.goto(BASE + '#/', { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('#hero-title');
+    await page.click('.page-footer .footer-reset');
+    await page.click('#dialog-confirm');
+    await page.waitForFunction(() => /All progress cleared/.test(document.querySelector('#toast-region').textContent), null, { timeout: 3000 });
+    const afterReset = await page.evaluate(() => JSON.parse(localStorage.getItem('smootheasycoder:v1')));
+    check(afterReset && Object.keys(afterReset.context || {}).length === 0 && Object.keys(afterReset.completed).length === 0, 'reset all clears remembered lesson context', JSON.stringify(afterReset && afterReset.context));
+    await loadLesson(page, 'html-paragraph');
+    check((await page.getAttribute('#tab-html', 'aria-selected')) === 'true' && (await page.locator('#hint-list li').count()) === 0, 'lesson defaults return after reset all');
+    // placement draft survives reload / leaving and is cleared on completion
+    await page.goto(BASE + '#/placement', { waitUntil: 'domcontentloaded' });
+    await page.click('#placement-start');
+    await page.waitForSelector('#placement-form');
+    const answers = await page.evaluate(() => window.SEC_DATA.placement.questions.map((q) => q.answer));
+    await page.click(`.choice:nth-child(${answers[0] + 1}) input`);
+    await page.click('#placement-next');
+    await page.waitForFunction(() => /Question 2 of 6/.test(document.querySelector('.placement-count').textContent), null, { timeout: 3000 });
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('#placement-form');
+    await sleep(150);
+    check(/Question 2 of 6/.test(await page.locator('.placement-count').innerText()), 'reload mid-test resumes the placement draft at question 2', await page.locator('.placement-count').innerText());
+    check(/resumed where you left off/.test(await page.locator('#toast-region').innerText()), 'resuming shows a toast', await page.locator('#toast-region').innerText());
+    await page.click('.placement-top .back-link');
+    await page.waitForSelector('#hero-title');
+    await page.goto(BASE + '#/placement', { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('#placement-form');
+    await sleep(150);
+    check(/Question 2 of 6/.test(await page.locator('.placement-count').innerText()), 'leaving and returning resumes the placement draft');
+    check(await page.evaluate(() => !!sessionStorage.getItem('smootheasycoder:v1:placement-draft')), 'draft is kept in sessionStorage');
+    await page.click('#placement-back');
+    await page.waitForSelector('#placement-form');
+    check((await page.locator('.choice.is-selected').count()) === 1, 'draft keeps the earlier answer after going back');
+    await page.click('#placement-next');
+    for (let i = 1; i < 6; i++) {
+      await page.waitForSelector('#placement-form');
+      await page.click(`.choice:nth-child(${answers[i] + 1}) input`);
+      await page.click('#placement-next');
+    }
+    await page.waitForSelector('#result-title');
+    check(await page.evaluate(() => sessionStorage.getItem('smootheasycoder:v1:placement-draft')) === null, 'draft is cleared once the test is submitted');
+    await runAxe(page, 'placement result after draft');
+    check(errors.length === 0, 'v1.2 QoL: no page/console errors', errors.join(' ;; '));
+    await page.screenshot({ path: SHOTS + '/home-returning.png', fullPage: false });
     await ctx.close();
   }
 } catch (e) {
