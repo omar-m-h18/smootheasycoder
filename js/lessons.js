@@ -51,7 +51,7 @@ window.SEC_DATA = {
     {
       id: 'route-finder',
       title: 'Route Finder',
-      desc: 'Take the placement test to find your starting point.',
+      desc: 'Take the placement test or pick your own starting point.',
       icon: 'compass'
     }
   ],
@@ -329,7 +329,8 @@ img {
           },
           checks: [
             { type: 'attr', selector: 'img', attr: 'src', desc: 'Add an <img> with a src attribute pointing to the image file' },
-            { type: 'attr', selector: 'img', attr: 'alt', desc: 'Add an alt attribute describing the image' }
+            { type: 'attr', selector: 'img', attr: 'alt', desc: 'Add an alt attribute describing the image' },
+            { type: 'imagesLoaded', selector: 'img[src]', desc: 'Use an image path that loads in the preview — try assets/products/headphones.svg' }
           ]
         },
         {
@@ -772,7 +773,7 @@ img {
       title: 'Project: E-commerce storefront',
       icon: 'store',
       project: true,
-      blurb: 'Build a real-world e-commerce storefront for Circuit & Co., step by step.',
+      blurb: 'Build a real-world e-commerce storefront for Circuit & Co., step by step — static HTML and CSS for now; interactivity comes with the JavaScript track.',
       lessons: [
         {
           id: 'project-header',
@@ -915,6 +916,7 @@ img {
             { type: 'count', selector: '.products .product-card', min: 1, desc: 'Add a .product-card element inside the grid' },
             { type: 'allAttr', selector: '.product-card img', attr: 'src', min: 1, desc: 'Put an <img> with a src attribute inside the card' },
             { type: 'allAttr', selector: '.product-card img', attr: 'alt', min: 1, desc: 'Give the card image an alt attribute' },
+            { type: 'imagesLoaded', selector: '.product-card img', min: 1, desc: 'Use a product image that loads in the preview' },
             { type: 'text', selector: '.product-card h3', desc: 'Add an <h3> product name inside the card' },
             { type: 'exists', selector: '.product-card .price', desc: 'Add a price in <p class="price"> inside the card' },
             { type: 'text', selector: '.product-card button', desc: 'Add a <button> with a label like “Add to cart” inside the card' }
@@ -959,6 +961,7 @@ img {
             { type: 'count', selector: '.product-grid > .product-card', min: 3, desc: 'Put at least three .product-card elements directly inside .product-grid' },
             { type: 'allAttr', selector: '.product-card img', attr: 'src', min: 3, desc: 'Give each product card an <img> with a src attribute' },
             { type: 'allAttr', selector: '.product-card img', attr: 'alt', min: 3, desc: 'Give every product image an alt description' },
+            { type: 'imagesLoaded', selector: '.product-card img', min: 3, desc: 'Make sure all three product images load in the preview' },
             { type: 'count', selector: '.product-card h3', min: 3, desc: 'Give each card an <h3> product name' },
             { type: 'count', selector: '.product-card .price', min: 3, desc: 'Give each card a <p class="price"> price' },
             { type: 'count', selector: '.product-card button', min: 3, desc: 'Give each card an Add to cart button' }

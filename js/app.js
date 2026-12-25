@@ -86,6 +86,7 @@
       project: null,   // { html, css } shared across the storefront project steps
       placement: null, // { done, score, total, lessonId, unitId, missed }
       startAt: null,   // lessonId the learner chose (or was placed) to start at
+      choseStart: false, // true once the learner explicitly picked a starting point
       lastLessonId: null
     };
   }
@@ -102,6 +103,7 @@
       fresh.project = (parsed.project && typeof parsed.project === 'object') ? parsed.project : null;
       fresh.placement = (parsed.placement && typeof parsed.placement === 'object') ? parsed.placement : null;
       fresh.startAt = typeof parsed.startAt === 'string' ? parsed.startAt : null;
+      fresh.choseStart = parsed.choseStart === true;
       fresh.lastLessonId = typeof parsed.lastLessonId === 'string' ? parsed.lastLessonId : null;
       return fresh;
     } catch (err) {
@@ -156,7 +158,7 @@
       'tag-builder': unitDone('html'),
       'style-sheet': unitDone('css'),
       'storefront-launched': unitDone('project'),
-      'route-finder': !!(state.placement && state.placement.done)
+      'route-finder': !!(state.placement && state.placement.done) || !!state.choseStart
     };
     const set = new Set();
     Object.keys(map).forEach(function (k) { if (map[k]) set.add(k); });
@@ -436,7 +438,7 @@
       '<div class="hero-copy">' +
       '<p class="eyebrow">Interactive coding path</p>' +
       '<h1 id="hero-title" tabindex="-1">Learn to code, one small win at a time.</h1>' +
-      '<p class="lede">Short, hands-on objectives in HTML, CSS and Python. Write real code in your browser, watch it run instantly, and collect wins as you go. Every idea links straight to the official documentation.</p>' +
+      '<p class="lede">Short, hands-on HTML and CSS objectives — built for students and AI-assisted coders who want to understand the code. Write real code in your browser, watch it run instantly, and collect small wins. Every idea links straight to the official documentation.</p>' +
       '<div class="hero-actions">' +
       '<a class="btn btn-primary btn-lg" href="' + ctaHref + '">' + escapeHtml(ctaLabel) + icon('arrow-right') + '</a>' +
       '<a class="btn btn-secondary btn-lg" href="#/placement">Take the placement test</a>' +
@@ -631,6 +633,9 @@
       DATA.placement.bands.find(function (b) { return result.score <= b.max; }) ||
       DATA.placement.bands[0];
     const startLesson = lessonById(band.lessonId);
+    const bands = DATA.placement.bands;
+    const bandIdx = bands.findIndex(function (b) { return b.lessonId === band.lessonId; });
+    const earlierLesson = bandIdx > 0 ? lessonById(bands[bandIdx - 1].lessonId) : null;
 
     const missedHtml = (result.missed || []).map(function (i) {
       const q = qs[i];
@@ -653,6 +658,7 @@
       '<p class="score-line">You answered <strong>' + result.score + ' of ' + result.total + '</strong> questions correctly.</p>' +
       '<div class="result-actions">' +
       '<a class="btn btn-primary" href="#/lesson/' + startLesson.id + '" data-start="' + startLesson.id + '">Start at “' + escapeHtml(startLesson.title) + '”' + icon('arrow-right') + '</a>' +
+      (earlierLesson ? '<a class="btn btn-secondary" href="#/lesson/' + earlierLesson.id + '" data-start="' + earlierLesson.id + '">One step earlier: “' + escapeHtml(earlierLesson.title) + '”</a>' : '') +
       '<button type="button" class="btn btn-secondary" id="placement-retake">Retake test</button>' +
       '<a class="btn btn-ghost" href="#/">Back to path</a>' +
       '</div>' +
@@ -679,6 +685,7 @@
   // ---------------------------------------------------------------------------
   let currentWorkspace = null;
   let viewSeq = 0;
+  let lastView = null;
 
   function projectNavHtml(currentId) {
     const steps = projectLessons();
@@ -709,12 +716,15 @@
 
   function lessonViewHtml(lesson, unit, activeTab) {
     const unitIdx = unit.lessons.findIndex(function (l) { return l.id === lesson.id; });
+    const stepItems = lesson.steps || [];
+    const stepCount = stepItems.length;
+    const sizeNote = stepCount === 1 ? '1 step' : (stepCount + ' steps');
     const label = unit.project
-      ? 'Project · Step ' + (unitIdx + 1) + ' of ' + unit.lessons.length
-      : unit.title + ' · Lesson ' + (unitIdx + 1) + ' of ' + unit.lessons.length;
+      ? 'Project · Step ' + (unitIdx + 1) + ' of ' + unit.lessons.length + ' · ' + sizeNote
+      : unit.title + ' · Lesson ' + (unitIdx + 1) + ' of ' + unit.lessons.length + ' · ' + sizeNote;
     const completed = isDone(lesson.id);
     const learn = (lesson.learn || []).map(function (p) { return '<p>' + md(p) + '</p>'; }).join('');
-    const steps = (lesson.steps || []).map(function (s) { return '<li>' + md(s) + '</li>'; }).join('');
+    const steps = stepItems.map(function (s) { return '<li>' + md(s) + '</li>'; }).join('');
     const docs = (lesson.docs || []).map(function (d) {
       return '<li><a class="doc-link" href="' + escapeHtml(d.url) + '" target="_blank" rel="noopener noreferrer">' +
         icon('book') + '<span>' + escapeHtml(d.title) + '</span>' + icon('external') +
@@ -746,7 +756,11 @@
       '<h2 id="hints-h">Stuck? Get a hint</h2>' +
       '<button type="button" class="btn btn-secondary btn-sm" id="hint-btn" aria-expanded="false" aria-controls="hint-list">' + icon('hint') + ' Show a hint</button>' +
       '<ul class="hint-list" id="hint-list" aria-live="polite" hidden></ul>' +
-      '<p class="hint-foot" id="hint-foot" hidden>That\'s every hint. Re-read the official docs below — they explain the exact rule.</p>' +
+      '<p class="hint-foot" id="hint-foot" hidden>That\'s every hint. Re-read the official docs below — they explain the exact rule — or load a worked solution.</p>' +
+      '<div class="solution-row" id="solution-row" hidden>' +
+      '<button type="button" class="btn btn-secondary btn-sm" id="solution-btn">' + icon('code') + ' Show solution</button>' +
+      '<p class="solution-note">Replaces your current code with a worked answer you can edit.</p>' +
+      '</div>' +
       '</section>' +
       '<section class="info-section" aria-labelledby="docs-h">' +
       '<h2 id="docs-h">Official docs</h2>' +
@@ -766,12 +780,19 @@
       '<button type="button" class="btn btn-ghost btn-sm" id="reset-code">' + icon('rotate') + ' Reset code</button>' +
       '</div>' +
       '<div class="editor-panel" id="editor-panel" role="tabpanel" aria-labelledby="tab-' + activeTab + '">' +
+      '<div class="editor-wrap">' +
+      '<div class="editor-gutter" aria-hidden="true"><div class="editor-gutter-inner" id="editor-gutter"></div></div>' +
+      '<div class="editor-code">' +
       '<label class="sr-only" for="code-editor" id="editor-label">' + labelCode + ' code editor</label>' +
-      '<textarea id="code-editor" class="code-editor" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" wrap="soft" title="Press Esc then Tab to move focus out of the editor"></textarea>' +
+      '<pre class="code-highlight" id="code-highlight" aria-hidden="true"><code id="code-highlight-code"></code></pre>' +
+      '<textarea id="code-editor" class="code-editor" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" wrap="off" aria-describedby="editor-tips" title="Press Esc then Tab to move focus out of the editor"></textarea>' +
+      '</div>' +
+      '</div>' +
       '</div>' +
       '<div class="editor-foot">' +
       '<span class="editor-lang" id="editor-lang">' + labelCode + '</span>' +
-      '<span class="editor-tips"><kbd>Tab</kbd> = 2 spaces · <kbd>Esc</kbd> then <kbd>Tab</kbd> leaves the editor · <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>Enter</kbd> checks</span>' +
+      '<span class="editor-tips" id="editor-tips"><kbd>Tab</kbd> = 2 spaces · <kbd>Esc</kbd> then <kbd>Tab</kbd> leaves the editor · <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>Enter</kbd> checks</span>' +
+      '<span class="editor-touch-tip">Tap <strong>Check my work</strong> to verify your code</span>' +
       '</div>' +
       '</div>' +
 
@@ -782,6 +803,10 @@
       '</div>' +
       '<div class="preview-frame-wrap">' +
       '<iframe id="preview" class="preview-frame" title="Live preview of your code" sandbox="allow-same-origin"></iframe>' +
+      '<div class="preview-empty" id="preview-empty" hidden>' +
+      '<span class="preview-empty-icon" aria-hidden="true">' + icon('code') + '</span>' +
+      '<p>Your preview appears here as you write code.</p>' +
+      '</div>' +
       '</div>' +
       '</div>' +
 
@@ -796,6 +821,159 @@
   function buildSrcDoc(html, css) {
     return '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">' +
       '<style>' + css + '</style></head><body>' + html + '</body></html>';
+  }
+
+  // ---------------------------------------------------------------------------
+  // Editor syntax highlighting (renders behind the transparent textarea;
+  // every original character is preserved so the layers stay aligned)
+  // ---------------------------------------------------------------------------
+  function hlHtmlTag(tag) {
+    const esc = escapeHtml;
+    if (tag.slice(0, 4) === '<!--') return '<span class="tok-comment">' + esc(tag) + '</span>';
+    if (tag.slice(0, 2) === '<!') return '<span class="tok-meta">' + esc(tag) + '</span>';
+    const n = tag.length;
+    let out = '<span class="tok-punct">' + esc(tag[0]) + '</span>';
+    let i = 1;
+    if (tag[i] === '/') { out += '<span class="tok-punct">/</span>'; i += 1; }
+    let j = i;
+    while (j < n && /[A-Za-z0-9:-]/.test(tag[j])) j += 1;
+    if (j > i) { out += '<span class="tok-tag">' + esc(tag.slice(i, j)) + '</span>'; i = j; }
+    const closes = tag[n - 1] === '>';
+    const end = closes ? n - 1 : n;
+    while (i < end) {
+      const ch = tag[i];
+      if (/\s/.test(ch)) {
+        let k = i;
+        while (k < end && /\s/.test(tag[k])) k += 1;
+        out += esc(tag.slice(i, k));
+        i = k;
+      } else if (ch === '=') {
+        out += '<span class="tok-punct">=</span>';
+        i += 1;
+      } else if (ch === '"' || ch === "'") {
+        let k = i + 1;
+        while (k < end && tag[k] !== ch) k += 1;
+        if (k < end) k += 1;
+        out += '<span class="tok-string">' + esc(tag.slice(i, k)) + '</span>';
+        i = k;
+      } else if (ch === '/' || ch === '>') {
+        out += '<span class="tok-punct">' + esc(ch) + '</span>';
+        i += 1;
+      } else {
+        let k = i;
+        while (k < end && !/[\s="'>/]/.test(tag[k])) k += 1;
+        if (k === i) k += 1;
+        out += '<span class="tok-attr">' + esc(tag.slice(i, k)) + '</span>';
+        i = k;
+      }
+    }
+    if (closes) out += '<span class="tok-punct">&gt;</span>';
+    return out;
+  }
+
+  function highlightHtml(src) {
+    const esc = escapeHtml;
+    const n = src.length;
+    let out = '';
+    let i = 0;
+    while (i < n) {
+      if (src.slice(i, i + 4) === '<!--') {
+        let end = src.indexOf('-->', i + 4);
+        end = end === -1 ? n : end + 3;
+        out += '<span class="tok-comment">' + esc(src.slice(i, end)) + '</span>';
+        i = end;
+      } else if (src[i] === '<' && /[A-Za-z!/?]/.test(src[i + 1] || '')) {
+        let j = i + 1;
+        let quote = null;
+        while (j < n) {
+          const ch = src[j];
+          if (quote) { if (ch === quote) quote = null; }
+          else if (ch === '"' || ch === "'") quote = ch;
+          else if (ch === '>') { j += 1; break; }
+          j += 1;
+        }
+        out += hlHtmlTag(src.slice(i, j));
+        i = j;
+      } else {
+        let j = src.indexOf('<', i + 1);
+        if (j === -1) j = n;
+        out += '<span class="tok-text">' + esc(src.slice(i, j)) + '</span>';
+        i = j;
+      }
+    }
+    return out;
+  }
+
+  function highlightCss(src) {
+    const esc = escapeHtml;
+    const n = src.length;
+    const punct = function (ch) { return '<span class="tok-punct">' + esc(ch) + '</span>'; };
+    let out = '';
+    let i = 0;
+    let mode = 'selector'; // selector | prop | value
+    while (i < n) {
+      if (src.slice(i, i + 2) === '/*') {
+        let end = src.indexOf('*/', i + 2);
+        end = end === -1 ? n : end + 2;
+        out += '<span class="tok-comment">' + esc(src.slice(i, end)) + '</span>';
+        i = end;
+        continue;
+      }
+      const ch = src[i];
+      if (mode === 'selector') {
+        if (ch === '{') { out += punct('{'); i += 1; mode = 'prop'; continue; }
+        if (ch === '}') { out += punct('}'); i += 1; continue; }
+        let j = i;
+        while (j < n && src[j] !== '{' && src[j] !== '}' && src.slice(j, j + 2) !== '/*') j += 1;
+        if (j === i) { out += esc(ch); i += 1; continue; }
+        out += '<span class="tok-selector">' + esc(src.slice(i, j)) + '</span>';
+        i = j;
+      } else if (mode === 'prop') {
+        if (/\s/.test(ch)) {
+          let j = i;
+          while (j < n && /\s/.test(src[j])) j += 1;
+          out += esc(src.slice(i, j));
+          i = j;
+        } else if (ch === ':') { out += punct(':'); i += 1; mode = 'value'; }
+        else if (ch === ';') { out += punct(';'); i += 1; }
+        else if (ch === '}') { out += punct('}'); i += 1; mode = 'selector'; }
+        else {
+          let j = i;
+          while (j < n && !/[\s:;{}]/.test(src[j]) && src.slice(j, j + 2) !== '/*') j += 1;
+          if (j === i) j += 1;
+          out += '<span class="tok-prop">' + esc(src.slice(i, j)) + '</span>';
+          i = j;
+        }
+      } else {
+        if (ch === '"' || ch === "'") {
+          let j = i + 1;
+          while (j < n && src[j] !== ch) { if (src[j] === '\\') j += 1; j += 1; }
+          if (j < n) j += 1;
+          out += '<span class="tok-string">' + esc(src.slice(i, j)) + '</span>';
+          i = j;
+        } else if (ch === ';') { out += punct(';'); i += 1; mode = 'prop'; }
+        else if (ch === '}') { out += punct('}'); i += 1; mode = 'selector'; }
+        else if (ch === '(' || ch === ')' || ch === ',') { out += punct(ch); i += 1; }
+        else if (/\s/.test(ch)) {
+          let j = i;
+          while (j < n && /\s/.test(src[j])) j += 1;
+          out += esc(src.slice(i, j));
+          i = j;
+        } else if (/[0-9.#+-]/.test(ch)) {
+          let j = i + 1;
+          while (j < n && /[0-9a-zA-Z.%#+-]/.test(src[j])) j += 1;
+          out += '<span class="tok-number">' + esc(src.slice(i, j)) + '</span>';
+          i = j;
+        } else {
+          let j = i;
+          while (j < n && !/[\s;{}()"',]/.test(src[j]) && src.slice(j, j + 2) !== '/*') j += 1;
+          if (j === i) j += 1;
+          out += '<span class="tok-value">' + esc(src.slice(i, j)) + '</span>';
+          i = j;
+        }
+      }
+    }
+    return out;
   }
 
   function renderActionButtons(view, mode) {
@@ -830,6 +1008,11 @@
       activeTab: activeTab,
       editor: $('#code-editor'),
       preview: $('#preview'),
+      highlight: $('#code-highlight'),
+      highlightCode: $('#code-highlight-code'),
+      gutter: $('#editor-gutter'),
+      previewEmpty: $('#preview-empty'),
+      lineCount: 0,
       previewTimer: null,
       loadResolvers: [],
       previewScroll: 0,
@@ -842,6 +1025,40 @@
     const editor = view.editor;
     const previewFrame = view.preview;
     const desk = $('.lesson-info');
+
+    // --- editor decoration helpers (line numbers + syntax highlighting)
+    function placeholderFor(tab) {
+      const hasCssChecks = (lesson.checks || []).some(function (c) {
+        return c.type === 'cssRule' || c.type === 'cssComputed';
+      });
+      if (tab === 'css') {
+        return hasCssChecks ? 'Write your CSS here…' : 'Optional: CSS for styling the preview. This lesson only needs HTML.';
+      }
+      return lesson.defaultTab === 'css' ? 'The HTML starter is here — edit it if you like.' : 'Write your HTML here…';
+    }
+
+    function syncEditorScroll() {
+      if (!view.highlight) return;
+      view.highlight.scrollTop = editor.scrollTop;
+      view.highlight.scrollLeft = editor.scrollLeft;
+      if (view.gutter) view.gutter.style.transform = 'translateY(' + (-editor.scrollTop) + 'px)';
+    }
+
+    function refreshEditor() {
+      const text = editor.value;
+      if (view.highlightCode) {
+        view.highlightCode.innerHTML = view.activeTab === 'css' ? highlightCss(text) : highlightHtml(text);
+      }
+      const lines = text.split('\n').length;
+      if (view.gutter && lines !== view.lineCount) {
+        view.lineCount = lines;
+        let nums = '';
+        for (let k = 1; k <= lines; k++) nums += '<span>' + k + '</span>';
+        view.gutter.innerHTML = nums;
+      }
+      editor.placeholder = placeholderFor(view.activeTab);
+      syncEditorScroll();
+    }
 
     view.paint = function () {
       return new Promise(function (resolve) {
@@ -874,12 +1091,16 @@
           view.previewScroll = win.scrollY || 0;
         }, { passive: true });
       }
+      if (view.previewEmpty) {
+        view.previewEmpty.hidden = !!(doc && doc.body && doc.body.children.length > 0);
+      }
       const resolvers = view.loadResolvers.splice(0);
       resolvers.forEach(function (fn) { fn(doc); });
     });
 
     // --- editor setup
     editor.value = code[activeTab] || '';
+    refreshEditor();
 
     function onCodeChanged() {
       const resultEl = $('#check-result');
@@ -889,10 +1110,12 @@
 
     editor.addEventListener('input', function () {
       view.code[view.activeTab] = editor.value;
+      refreshEditor();
       persistSoon();
       onCodeChanged();
       view.schedulePreview();
     });
+    editor.addEventListener('scroll', syncEditorScroll, { passive: true });
 
     editor.addEventListener('keydown', function (e) {
       if (e.key === 'Escape') {
@@ -922,6 +1145,9 @@
       view.code[view.activeTab] = editor.value;
       view.activeTab = tab;
       editor.value = view.code[tab] || '';
+      editor.scrollTop = 0;
+      editor.scrollLeft = 0;
+      refreshEditor();
       const tabHtml = $('#tab-html');
       const tabCss = $('#tab-css');
       tabHtml.setAttribute('aria-selected', tab === 'html' ? 'true' : 'false');
@@ -953,6 +1179,7 @@
     const hintBtn = $('#hint-btn');
     const hintList = $('#hint-list');
     const hintFoot = $('#hint-foot');
+    const solutionRow = $('#solution-row');
     hintBtn.addEventListener('click', function () {
       const hints = lesson.hints || [];
       if (view.hintIndex >= hints.length) return;
@@ -965,10 +1192,42 @@
       if (view.hintIndex >= hints.length) {
         hintBtn.hidden = true;
         hintFoot.hidden = false;
+        if (solutionRow) solutionRow.hidden = false;
       } else {
         hintBtn.innerHTML = icon('hint') + ' Show another hint';
       }
     });
+
+    // --- worked solution (offered after every hint has been revealed)
+    const solutionBtn = $('#solution-btn');
+    if (solutionBtn) {
+      solutionBtn.addEventListener('click', function () {
+        confirmDialog({
+          title: 'Show the solution?',
+          message: 'This replaces your current HTML and CSS with a worked solution for this ' +
+            (unit.project ? 'project step' : 'lesson') + '. You can keep editing it afterwards.',
+          confirmLabel: 'Load solution',
+          danger: false
+        }).then(function (ok) {
+          if (!ok || currentWorkspace !== view) return;
+          const solution = lesson.solution || { html: '', css: '' };
+          view.code.html = solution.html || '';
+          view.code.css = solution.css || '';
+          editor.value = view.code[view.activeTab] || '';
+          editor.scrollTop = 0;
+          editor.scrollLeft = 0;
+          refreshEditor();
+          view.previewScroll = 0;
+          saveState();
+          const resultEl = $('#check-result');
+          if (resultEl) resultEl.innerHTML = '';
+          renderActionButtons(view, isDone(lesson.id) ? 'completed' : 'default');
+          view.paint();
+          showToast('Solution loaded — read it, then check your work.');
+          focusEl(editor);
+        });
+      });
+    }
 
     // --- reset code
     const resetBtn = $('#reset-code');
@@ -986,6 +1245,9 @@
         view.code.html = starter.html || '';
         view.code.css = starter.css || '';
         editor.value = view.code[view.activeTab] || '';
+        editor.scrollTop = 0;
+        editor.scrollLeft = 0;
+        refreshEditor();
         view.code[view.activeTab] = editor.value;
         view.previewScroll = 0;
         saveState();
@@ -1005,6 +1267,7 @@
     });
 
     // --- initial paint
+    refreshEditor();
     view.paint();
     renderActionButtons(view, isDone(lesson.id) ? 'completed' : 'default');
     renderHeader(parseRoute());
@@ -1030,10 +1293,60 @@
   // ---------------------------------------------------------------------------
   // Validation
   // ---------------------------------------------------------------------------
-  function normalizeSelectorText(text) {
-    return String(text).split(',').map(function (s) {
-      return s.trim().replace(/\s+/g, ' ').toLowerCase();
-    });
+  function splitSelectorList(text) {
+    return String(text || '').split(',').map(function (s) {
+      return s.trim().replace(/\s+/g, ' ');
+    }).filter(Boolean);
+  }
+
+  /* Finds pseudo-class / pseudo-element segments outside quotes and attribute brackets. */
+  function pseudoSegments(selector) {
+    const s = String(selector);
+    const out = [];
+    let quote = null;
+    let bracket = 0;
+    for (let i = 0; i < s.length; i++) {
+      const ch = s[i];
+      if (quote) {
+        if (ch === '\\') { i += 1; continue; }
+        if (ch === quote) quote = null;
+        continue;
+      }
+      if (ch === '"' || ch === "'") { quote = ch; continue; }
+      if (ch === '[') { bracket += 1; continue; }
+      if (ch === ']') { bracket = Math.max(0, bracket - 1); continue; }
+      if (ch === ':' && bracket === 0) {
+        let j = i + 1;
+        if (s[j] === ':') j += 1;
+        const start = j;
+        while (j < s.length && /[A-Za-z-]/.test(s[j])) j += 1;
+        if (j === start) continue;
+        if (s[j] === '(') {
+          let depth = 0;
+          while (j < s.length) {
+            if (s[j] === '(') depth += 1;
+            else if (s[j] === ')') { depth -= 1; if (depth === 0) { j += 1; break; } }
+            j += 1;
+          }
+        }
+        out.push({ start: i, end: j, text: s.slice(i, j).toLowerCase() });
+        i = j - 1;
+      }
+    }
+    return out;
+  }
+  function pseudoKey(selector) {
+    return pseudoSegments(selector).map(function (p) { return p.text; }).join('');
+  }
+  function stripPseudo(selector) {
+    const s = String(selector);
+    const segs = pseudoSegments(s);
+    if (!segs.length) return s.replace(/\s+/g, ' ').trim() || '*';
+    let out = '';
+    let last = 0;
+    segs.forEach(function (p) { out += s.slice(last, p.start) + ' '; last = p.end; });
+    out += s.slice(last);
+    return out.replace(/\s+/g, ' ').trim() || '*';
   }
 
   function collectCssRules(doc) {
@@ -1051,6 +1364,36 @@
       try { walk(sheet.cssRules); } catch (err) { /* ignore unreadable sheets */ }
     });
     return out;
+  }
+
+  /* A cssRule check passes when SOME rule with the declaration applies to the
+     same element/state the target selector describes — so equivalent selectors
+     like `body .product-grid` or `p.highlight` are accepted, not just the exact text. */
+  function cssRuleMatchesTarget(rule, check, doc) {
+    if (!rule.style || rule.style.getPropertyValue(check.property) === '') return false;
+    const targetText = check.selector.trim();
+    const targetNorm = targetText.replace(/\s+/g, ' ').toLowerCase();
+    const sels = splitSelectorList(rule.selectorText);
+    if (sels.some(function (s) { return s.toLowerCase() === targetNorm; })) return true;
+
+    const targetPseudo = pseudoKey(targetText);
+    let targets = [];
+    try { targets = Array.from(doc.querySelectorAll(stripPseudo(targetText))); } catch (err) { targets = []; }
+    if (!targets.length) return false;
+    return sels.some(function (sel) {
+      const selPseudo = pseudoKey(sel);
+      if (targetPseudo) {
+        if (selPseudo !== targetPseudo) return false;
+      } else if (selPseudo) {
+        return false;
+      }
+      let base;
+      try { base = stripPseudo(sel); } catch (err) { return false; }
+      if (!base) return false;
+      return targets.some(function (el) {
+        try { return el.matches(base); } catch (err) { return false; }
+      });
+    });
   }
 
   function runChecks(lesson, doc) {
@@ -1077,10 +1420,13 @@
             return (el.getAttribute(check.attr) || '').trim().length > 0;
           });
         } else if (check.type === 'cssRule') {
-          const target = check.selector.trim().replace(/\s+/g, ' ').toLowerCase();
           pass = cssRules.some(function (rule) {
-            return normalizeSelectorText(rule.selectorText).indexOf(target) !== -1 &&
-              rule.style.getPropertyValue(check.property) !== '';
+            return cssRuleMatchesTarget(rule, check, doc);
+          });
+        } else if (check.type === 'imagesLoaded') {
+          const imgs = Array.from(doc.querySelectorAll(check.selector));
+          pass = imgs.length >= (check.min || 1) && imgs.every(function (img) {
+            return !!(img.getAttribute('src') || '').trim() && img.complete && img.naturalWidth > 0;
           });
         } else if (check.type === 'cssComputed') {
           const el = doc.querySelector(check.selector);
@@ -1118,15 +1464,19 @@
   function passHtml(view, info) {
     const lesson = view.lesson;
     const isProject = !!(view.unit && view.unit.project);
+    const finale = isProject && lesson.id === 'project-footer' && !info.wasCompleted;
     const heading = info.wasCompleted
       ? 'Still passing — nice.'
-      : (isProject ? 'Step complete!' : 'Win unlocked!');
+      : (finale ? 'Storefront launched!' : (isProject ? 'Step complete!' : 'Win unlocked!'));
     let html = '<div class="result-card is-pass">' +
       '<div class="result-head">' + icon('check') + '<h3>' + heading +
       (info.wasCompleted ? '' : ' <span class="xp-chip">+' + lesson.xp + ' XP</span>') + '</h3></div>' +
       '<p class="result-text">' + (info.wasCompleted
         ? 'Your code passes every check for this ' + (isProject ? 'step' : 'lesson') + '.'
         : md(lesson.win)) + '</p>';
+    if (finale) {
+      html += '<p class="finale-note">You built a complete storefront from HTML and CSS you wrote yourself — that\'s the whole v1 path. Next on the roadmap: JavaScript.</p>';
+    }
     if (info.levelUp) {
       html += '<p class="levelup">' + icon('star') + '<span>Level up! You\'re now <strong>Level ' + info.levelUp + ' — ' +
         escapeHtml(rankTitle(info.levelUp)) + '</strong>.</span></p>';
@@ -1149,6 +1499,8 @@
     view.code[view.activeTab] = view.editor.value;
     const buttonsEl = $('#action-buttons');
     const resultEl = $('#check-result');
+    const actionBarEl = $('#action-bar');
+    const keepFocus = !!(actionBarEl && actionBarEl.contains(document.activeElement));
     const checkBtn = buttonsEl ? buttonsEl.querySelector('[data-action="check"]') : null;
     if (checkBtn) { checkBtn.disabled = true; checkBtn.textContent = 'Checking…'; }
 
@@ -1166,6 +1518,7 @@
       if (failures.length) {
         if (resultEl) resultEl.innerHTML = failHtml(results, failures);
         renderActionButtons(view, 'fail');
+        if (keepFocus && buttonsEl) focusEl(buttonsEl.querySelector('[data-action="check"]'));
         return;
       }
 
@@ -1196,6 +1549,7 @@
 
       if (resultEl) resultEl.innerHTML = passHtml(view, { wasCompleted: wasCompleted, levelUp: levelUp, newBadges: newBadges });
       renderActionButtons(view, 'pass');
+      if (keepFocus && buttonsEl) focusEl(buttonsEl.querySelector('.btn-primary'));
       if (resultEl) {
         try { resultEl.scrollIntoView({ block: 'nearest' }); } catch (e) { /* noop */ }
       }
@@ -1227,9 +1581,24 @@
   // ---------------------------------------------------------------------------
   // Main render
   // ---------------------------------------------------------------------------
+  // Returning from a lesson lands on the path at the learner's next win
+  // instead of the top of the long home page.
+  function resumeToPath() {
+    const targetId = continueTarget() || state.lastLessonId;
+    const row = targetId ? mainEl.querySelector('a.lesson-row[href="#/lesson/' + targetId + '"]') : null;
+    if (row) {
+      try { row.scrollIntoView({ block: 'center' }); } catch (e) { row.scrollIntoView(); }
+      focusEl(row);
+      return true;
+    }
+    return false;
+  }
+
   function render(opts) {
     opts = opts || {};
     const route = parseRoute();
+    const prevView = lastView;
+    lastView = route.view;
     if (currentWorkspace) {
       clearTimeout(currentWorkspace.previewTimer);
       currentWorkspace = null;
@@ -1242,6 +1611,7 @@
       document.title = 'smootheasycoder — Learn to code, one small win at a time';
       mainEl.innerHTML = homeView();
       if (!opts.initial) {
+        if (prevView === 'lesson' && resumeToPath()) return;
         window.scrollTo(0, 0);
         focusMainHeading();
       }
@@ -1304,6 +1674,7 @@
       const id = startEl.getAttribute('data-start');
       if (LESSON_INDEX.has(id)) {
         state.startAt = id;
+        state.choseStart = true;
         saveState();
       }
       return;
