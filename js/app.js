@@ -1,8 +1,12 @@
 /*
  * smootheasycoder — static single-page app
  * No build step, no frameworks, no network calls, no API keys.
- * Progress lives in localStorage; lesson code runs in a sandboxed iframe
+ * Progress lives in localStorage.
+ * HTML/CSS lessons: learner code renders in a sandboxed iframe
  * (allow-same-origin, scripts disabled) so checks can inspect the DOM.
+ * JavaScript lessons: the preview iframe runs with allow-scripts only
+ * (opaque origin); a trusted harness inside the frame evaluates checks and
+ * replies over postMessage.
  */
 (function () {
   'use strict';
@@ -27,12 +31,16 @@
       .replace(/'/g, '&#39;');
   }
 
-  /* Renders author-written content: ~inline code~ (or `backticks`) and **bold**. */
+  /* Renders author-written content: ~inline code~ (or `backticks`) and **bold**.
+     A backslash-escaped backtick (\\`) displays as a literal backtick, so
+     JavaScript lessons can show template literals inside inline code. */
   function md(text) {
     return escapeHtml(text)
+      .replace(/\\`/g, '\uE000')
       .replace(/~([^~]+)~/g, '<code>$1</code>')
       .replace(/`([^`]+)`/g, '<code>$1</code>')
-      .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+      .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+      .replace(/\uE000/g, '`');
   }
 
   function icon(name, extraClass) {
@@ -82,30 +90,91 @@
     return {
       v: 1,
       completed: {},   // lessonId -> { xp, at }
-      code: {},        // lessonId -> { html, css }
+      code: {},        // lessonId -> { html, css, js }
       project: null,   // { html, css } shared across the storefront project steps
       placement: null, // { done, score, total, lessonId, unitId, missed }
       startAt: null,   // lessonId the learner chose (or was placed) to start at
       choseStart: false, // true once the learner explicitly picked a starting point
-      lastLessonId: null
+      lastLessonId: null,
+      streak: { count: 0, best: 0, last: null } // completed-win days in a row; last = local YYYY-MM-DD
     };
+  }
+
+  function normalizeStreak(raw) {
+    const s = raw && typeof raw === 'object' ? raw : {};
+    const last = typeof s.last === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s.last) ? s.last : null;
+    const count = last && typeof s.count === 'number' && isFinite(s.count) && s.count > 0 ? Math.floor(s.count) : 0;
+    const best = Math.max(count, typeof s.best === 'number' && isFinite(s.best) && s.best > 0 ? Math.floor(s.best) : 0);
+    return { count: count, best: best, last: count ? last : null };
+  }
+
+  /* Turns parsed localStorage / backup JSON into a safe state object, or null
+     when it isn't a smootheasycoder v1 state. Unknown lessons are dropped. */
+  function normalizeState(parsed) {
+    if (!parsed || typeof parsed !== 'object' || parsed.v !== 1) return null;
+    const fresh = defaultState();
+
+    if (parsed.completed && typeof parsed.completed === 'object') {
+      ALL_LESSONS.forEach(function (lesson) {
+        const entry = parsed.completed[lesson.id];
+        if (!entry || typeof entry !== 'object') return;
+        fresh.completed[lesson.id] = {
+          xp: lesson.xp || 0,
+          at: typeof entry.at === 'string' ? entry.at : null
+        };
+      });
+    }
+
+    if (parsed.code && typeof parsed.code === 'object') {
+      ALL_LESSONS.forEach(function (lesson) {
+        const unit = UNIT_BY_LESSON.get(lesson.id);
+        if (unit && unit.project) return; // project steps share state.project
+        const buf = parsed.code[lesson.id];
+        if (!buf || typeof buf !== 'object') return;
+        fresh.code[lesson.id] = {
+          html: typeof buf.html === 'string' ? buf.html : '',
+          css: typeof buf.css === 'string' ? buf.css : '',
+          js: typeof buf.js === 'string' ? buf.js : ''
+        };
+      });
+    }
+
+    if (parsed.project && typeof parsed.project === 'object' &&
+        typeof parsed.project.html === 'string' && typeof parsed.project.css === 'string') {
+      fresh.project = { html: parsed.project.html, css: parsed.project.css };
+    }
+
+    if (parsed.placement && typeof parsed.placement === 'object' && parsed.placement.done === true) {
+      const pl = parsed.placement;
+      const total = DATA.placement.questions.length;
+      const score = typeof pl.score === 'number' && isFinite(pl.score) ? pl.score : -1;
+      if (typeof pl.lessonId === 'string' && LESSON_INDEX.has(pl.lessonId) && score >= 0 && score <= total) {
+        const missed = Array.isArray(pl.missed) ? pl.missed.filter(function (i) {
+          return typeof i === 'number' && i >= 0 && i < total;
+        }) : [];
+        fresh.placement = {
+          done: true,
+          score: score,
+          total: total,
+          lessonId: pl.lessonId,
+          unitId: UNIT_BY_LESSON.get(pl.lessonId) ? UNIT_BY_LESSON.get(pl.lessonId).id : '',
+          missed: missed
+        };
+      }
+    }
+
+    fresh.startAt = typeof parsed.startAt === 'string' && LESSON_INDEX.has(parsed.startAt) ? parsed.startAt : null;
+    fresh.choseStart = parsed.choseStart === true;
+    fresh.lastLessonId = typeof parsed.lastLessonId === 'string' && LESSON_INDEX.has(parsed.lastLessonId) ? parsed.lastLessonId : null;
+    fresh.streak = normalizeStreak(parsed.streak);
+    return fresh;
   }
 
   function loadState() {
     try {
       const raw = window.localStorage.getItem(STORAGE_KEY);
       if (!raw) return defaultState();
-      const parsed = JSON.parse(raw);
-      if (!parsed || parsed.v !== 1) return defaultState();
-      const fresh = defaultState();
-      fresh.completed = (parsed.completed && typeof parsed.completed === 'object') ? parsed.completed : {};
-      fresh.code = (parsed.code && typeof parsed.code === 'object') ? parsed.code : {};
-      fresh.project = (parsed.project && typeof parsed.project === 'object') ? parsed.project : null;
-      fresh.placement = (parsed.placement && typeof parsed.placement === 'object') ? parsed.placement : null;
-      fresh.startAt = typeof parsed.startAt === 'string' ? parsed.startAt : null;
-      fresh.choseStart = parsed.choseStart === true;
-      fresh.lastLessonId = typeof parsed.lastLessonId === 'string' ? parsed.lastLessonId : null;
-      return fresh;
+      return normalizeState(JSON.parse(raw)) || defaultState();
     } catch (err) {
       return defaultState();
     }
@@ -147,6 +216,36 @@
     return found ? found.title : DATA.ranks[DATA.ranks.length - 1].title;
   }
 
+  // Practice streak — days in a row with at least one newly completed win.
+  function localDayKey(date) {
+    const m = date.getMonth() + 1;
+    const d = date.getDate();
+    return date.getFullYear() + '-' + (m < 10 ? '0' : '') + m + '-' + (d < 10 ? '0' : '') + d;
+  }
+
+  function yesterdayDayKey() {
+    const now = new Date();
+    return localDayKey(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1));
+  }
+
+  function bumpStreak() {
+    const today = localDayKey(new Date());
+    const streak = state.streak || { count: 0, best: 0, last: null };
+    if (streak.last !== today) {
+      streak.count = streak.last === yesterdayDayKey() ? (streak.count || 0) + 1 : 1;
+      streak.best = Math.max(streak.best || 0, streak.count);
+      streak.last = today;
+    }
+    state.streak = streak;
+  }
+
+  function currentStreak() {
+    const streak = state.streak || { count: 0, best: 0, last: null };
+    const today = localDayKey(new Date());
+    if (streak.last === today || streak.last === yesterdayDayKey()) return streak.count || 0;
+    return 0;
+  }
+
   function unitDone(unitId) {
     const unit = unitById(unitId);
     return !!unit && unit.lessons.every(function (l) { return isDone(l.id); });
@@ -157,6 +256,7 @@
       'first-win': ALL_LESSONS.some(function (l) { return isDone(l.id); }),
       'tag-builder': unitDone('html'),
       'style-sheet': unitDone('css'),
+      'script-runner': unitDone('javascript'),
       'storefront-launched': unitDone('project'),
       'route-finder': !!(state.placement && state.placement.done) || !!state.choseStart
     };
@@ -223,10 +323,11 @@
     if (unit && unit.project) return projectCode();
     let buf = state.code[lesson.id];
     if (!buf || typeof buf.html !== 'string' || typeof buf.css !== 'string') {
-      const starter = lesson.starter || { html: '', css: '' };
-      buf = { html: starter.html || '', css: starter.css || '' };
+      const starter = lesson.starter || { html: '', css: '', js: '' };
+      buf = { html: starter.html || '', css: starter.css || '', js: starter.js || '' };
       state.code[lesson.id] = buf;
     }
+    if (typeof buf.js !== 'string') buf.js = '';
     return buf;
   }
 
@@ -302,9 +403,13 @@
     const clean = hash.replace(/^#\/?/, '');
     const parts = clean.split('/').filter(Boolean);
     if (parts.length === 0) return { view: 'home' };
-    if (parts[0] === 'placement') return { view: 'placement' };
-    if (parts[0] === 'lesson' && parts[1]) return { view: 'lesson', id: decodeURIComponent(parts[1]) };
-    return { view: 'home' };
+    if (parts[0] === 'placement' && parts.length === 1) return { view: 'placement' };
+    if (parts[0] === 'lesson' && parts.length === 2) {
+      let id = parts[1];
+      try { id = decodeURIComponent(id); } catch (err) { return { view: 'unknown' }; }
+      return { view: 'lesson', id: id };
+    }
+    return { view: 'unknown' };
   }
 
   // ---------------------------------------------------------------------------
@@ -314,7 +419,8 @@
     return [
       { id: 'html-heading', icon: 'code', title: 'Start with HTML', desc: 'Begin at the very start: structure a page with headings, links, and images.' },
       { id: 'css-first-rule', icon: 'palette', title: 'I know some HTML', desc: 'Skip ahead to CSS Foundations and start styling pages.' },
-      { id: 'project-header', icon: 'store', title: 'I know HTML & CSS', desc: 'Jump straight into the e-commerce storefront project.' }
+      { id: 'js-console', icon: 'terminal', title: 'I know HTML & CSS', desc: 'Jump into JavaScript Foundations and make pages interactive.' },
+      { id: 'project-header', icon: 'store', title: 'I know HTML, CSS & JS', desc: 'Go straight to the e-commerce storefront project.' }
     ];
   }
 
@@ -399,6 +505,7 @@
     const targetId = continueTarget();
     const target = targetId ? lessonById(targetId) : null;
     const maxed = xp >= MAX_XP;
+    const streakDays = currentStreak();
     const inLevel = maxed ? XP_PER_LEVEL : xp % XP_PER_LEVEL;
     const pct = maxed ? 100 : Math.round((inLevel / XP_PER_LEVEL) * 100);
     const remaining = maxed ? 0 : XP_PER_LEVEL - (xp % XP_PER_LEVEL);
@@ -420,7 +527,7 @@
         icon('arrow-right', 'start-arrow') +
         '</a>';
     }).join('') +
-      '<a class="start-option" href="#/placement">' +
+      '<a class="start-option is-placement" href="#/placement">' +
       '<span class="start-icon" aria-hidden="true">' + icon('compass') + '</span>' +
       '<span class="start-text"><span class="start-title">Not sure? Take the placement test</span>' +
       '<span class="start-desc">6 quick questions suggest a starting point — no pressure.</span></span>' +
@@ -438,7 +545,7 @@
       '<div class="hero-copy">' +
       '<p class="eyebrow">Interactive coding path</p>' +
       '<h1 id="hero-title" tabindex="-1">Learn to code, one small win at a time.</h1>' +
-      '<p class="lede">Short, hands-on HTML and CSS objectives — built for students and AI-assisted coders who want to understand the code. Write real code in your browser, watch it run instantly, and collect small wins. Every idea links straight to the official documentation.</p>' +
+      '<p class="lede">Short, hands-on HTML, CSS and JavaScript objectives — built for students and AI-assisted coders who want to understand the code. Write real code in your browser, watch it run instantly, and collect small wins. Every idea links straight to the official documentation.</p>' +
       '<div class="hero-actions">' +
       '<a class="btn btn-primary btn-lg" href="' + ctaHref + '">' + escapeHtml(ctaLabel) + icon('arrow-right') + '</a>' +
       '<a class="btn btn-secondary btn-lg" href="#/placement">Take the placement test</a>' +
@@ -456,6 +563,7 @@
       '<div><dt>Wins</dt><dd>' + doneCount + ' <span class="of">/ ' + totalCount + '</span></dd></div>' +
       '<div><dt>Badges</dt><dd>' + earned.size + ' <span class="of">/ ' + DATA.badges.length + '</span></dd></div>' +
       '<div><dt>Level</dt><dd>' + level + ' <span class="of">/ ' + DATA.ranks.length + '</span></dd></div>' +
+      '<div><dt>Streak <span class="sr-only">— days in a row with a completed win</span></dt><dd>' + streakDays + ' <span class="of">' + (streakDays === 1 ? 'day' : 'days') + '</span></dd></div>' +
       '</dl>' +
       placementNote +
       '</aside>' +
@@ -463,13 +571,13 @@
 
       '<section class="section" aria-labelledby="start-title">' +
       '<div class="section-head"><h2 id="start-title">Pick your starting point</h2>' +
-      '<p>Take the placement test for a suggestion, or jump in wherever feels right. Nothing is locked — you can explore any lesson.</p></div>' +
+      '<p>Take the placement test for a suggestion, or jump in wherever feels right. Lessons stay open, so you can revisit any of them anytime.</p></div>' +
       '<div class="start-grid">' + startCards + '</div>' +
       '</section>' +
 
       '<section class="section" aria-labelledby="path-title">' +
       '<div class="section-head"><h2 id="path-title">Your path</h2>' +
-      '<p>19 short wins across three units. Finish the HTML and CSS basics, then build a real storefront.</p></div>' +
+      '<p>' + ALL_LESSONS.length + ' short wins across ' + DATA.units.length + ' units. Finish the HTML and CSS basics, make pages interactive with JavaScript, then build a real storefront.</p></div>' +
       '<div class="unit-list">' + DATA.units.map(renderUnit).join('') + '</div>' +
       '</section>' +
 
@@ -487,11 +595,16 @@
 
       '<footer class="page-footer">' +
       '<div>' +
-      '<p class="footer-brand">' + trackTitle() + ' · v1</p>' +
-      '<p>Every lesson links to the official documentation it teaches from — MDN Web Docs for HTML and CSS, python.org for the planned Python track.</p>' +
-      '<p>Progress and code are saved only in this browser.</p>' +
+      '<p class="footer-brand">' + trackTitle() + ' · v1.1</p>' +
+      '<p>Every lesson links to the official documentation it teaches from — MDN Web Docs for HTML, CSS and JavaScript, python.org for the planned Python track.</p>' +
+      '<p>Progress and code are saved only in this browser. Back up your progress to keep it safe.</p>' +
       '</div>' +
-      '<button type="button" class="btn btn-ghost btn-sm" data-action="reset-all">Reset all progress</button>' +
+      '<div class="footer-tools">' +
+      '<button type="button" class="btn btn-ghost btn-sm" data-action="export-progress">' + icon('download') + ' Back up progress</button>' +
+      '<button type="button" class="btn btn-ghost btn-sm" data-action="import-progress">' + icon('upload') + ' Restore progress</button>' +
+      '<button type="button" class="btn btn-ghost btn-sm" data-action="reset-all">' + icon('rotate') + ' Reset all progress</button>' +
+      '</div>' +
+      '<input type="file" id="import-file" class="sr-only" accept=".json,application/json" tabindex="-1" aria-hidden="true">' +
       '</footer>' +
       '</div>';
   }
@@ -662,7 +775,7 @@
       '<button type="button" class="btn btn-secondary" id="placement-retake">Retake test</button>' +
       '<a class="btn btn-ghost" href="#/">Back to path</a>' +
       '</div>' +
-      '<p class="result-hint">Nothing is locked — you can jump to any lesson from the path at any time.</p>' +
+      '<p class="result-hint">Start at any lesson from the path — project steps unlock in order as you finish them.</p>' +
       '</section>' +
       (missedHtml ? '<section class="review-card" aria-labelledby="review-title"><h2 id="review-title">Worth a quick look</h2>' +
         '<p class="docs-intro">These are the questions you missed, with the official docs that explain them.</p>' +
@@ -714,6 +827,20 @@
     return '<nav class="project-nav" aria-label="Storefront project steps"><p class="project-nav-label">' + icon('store') + ' Storefront project</p><ol>' + items + '</ol></nav>';
   }
 
+  function lessonTabs(lesson) {
+    const tabs = [
+      { id: 'html', label: 'HTML', short: 'HTML', editorLabel: 'HTML code editor' },
+      { id: 'css', label: 'CSS', short: 'CSS', editorLabel: 'CSS code editor' }
+    ];
+    if (lesson.js) tabs.push({ id: 'js', label: 'JS', short: 'JS', editorLabel: 'JavaScript code editor' });
+    return tabs;
+  }
+
+  function tabMeta(lesson, tabId) {
+    const tabs = lessonTabs(lesson);
+    return tabs.find(function (t) { return t.id === tabId; }) || tabs[0];
+  }
+
   function lessonViewHtml(lesson, unit, activeTab) {
     const unitIdx = unit.lessons.findIndex(function (l) { return l.id === lesson.id; });
     const stepItems = lesson.steps || [];
@@ -730,7 +857,12 @@
         icon('book') + '<span>' + escapeHtml(d.title) + '</span>' + icon('external') +
         '<span class="sr-only"> (opens in a new tab)</span></a></li>';
     }).join('');
-    const labelCode = activeTab === 'css' ? 'CSS' : 'HTML';
+    const meta = tabMeta(lesson, activeTab);
+    const labelCode = meta.short;
+    const tabsHtml = lessonTabs(lesson).map(function (t) {
+      const selected = t.id === activeTab;
+      return '<button type="button" role="tab" class="tab" id="tab-' + t.id + '" aria-controls="editor-panel" aria-selected="' + selected + '" tabindex="' + (selected ? '0' : '-1') + '">' + t.label + '</button>';
+    }).join('');
 
     return '<div class="lesson-shell">' +
       '<section class="lesson-info" aria-labelledby="lesson-title">' +
@@ -774,8 +906,7 @@
       '<div class="editor-pane">' +
       '<div class="pane-head">' +
       '<div class="editor-tabs" role="tablist" aria-label="Code files">' +
-      '<button type="button" role="tab" class="tab" id="tab-html" aria-controls="editor-panel" aria-selected="' + (activeTab === 'html') + '" tabindex="' + (activeTab === 'html' ? '0' : '-1') + '">HTML</button>' +
-      '<button type="button" role="tab" class="tab" id="tab-css" aria-controls="editor-panel" aria-selected="' + (activeTab === 'css') + '" tabindex="' + (activeTab === 'css' ? '0' : '-1') + '">CSS</button>' +
+      tabsHtml +
       '</div>' +
       '<button type="button" class="btn btn-ghost btn-sm" id="reset-code">' + icon('rotate') + ' Reset code</button>' +
       '</div>' +
@@ -783,7 +914,7 @@
       '<div class="editor-wrap">' +
       '<div class="editor-gutter" aria-hidden="true"><div class="editor-gutter-inner" id="editor-gutter"></div></div>' +
       '<div class="editor-code">' +
-      '<label class="sr-only" for="code-editor" id="editor-label">' + labelCode + ' code editor</label>' +
+      '<label class="sr-only" for="code-editor" id="editor-label">' + escapeHtml(meta.editorLabel) + '</label>' +
       '<pre class="code-highlight" id="code-highlight" aria-hidden="true"><code id="code-highlight-code"></code></pre>' +
       '<textarea id="code-editor" class="code-editor" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" wrap="off" aria-describedby="editor-tips" title="Press Esc then Tab to move focus out of the editor"></textarea>' +
       '</div>' +
@@ -802,12 +933,18 @@
       '<span class="live-indicator"><span class="live-dot" aria-hidden="true"></span>Live</span>' +
       '</div>' +
       '<div class="preview-frame-wrap">' +
-      '<iframe id="preview" class="preview-frame" title="Live preview of your code" sandbox="allow-same-origin"></iframe>' +
+      '<iframe id="preview" class="preview-frame" title="Live preview of your code" sandbox="' + (lesson.js ? 'allow-scripts' : 'allow-same-origin') + '"></iframe>' +
       '<div class="preview-empty" id="preview-empty" hidden>' +
       '<span class="preview-empty-icon" aria-hidden="true">' + icon('code') + '</span>' +
       '<p>Your preview appears here as you write code.</p>' +
       '</div>' +
       '</div>' +
+      (lesson.js
+        ? '<div class="console-pane" aria-labelledby="console-title">' +
+          '<div class="console-head"><h2 class="pane-title" id="console-title">Console</h2><span class="console-tip">console.log() output</span></div>' +
+          '<div class="console-body" role="log" aria-live="polite" aria-relevant="additions"><ul class="console-output" id="console-output"></ul></div>' +
+          '</div>'
+        : '') +
       '</div>' +
 
       '<div class="action-bar" id="action-bar">' +
@@ -818,9 +955,97 @@
       '</div>';
   }
 
-  function buildSrcDoc(html, css) {
-    return '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">' +
-      '<style>' + css + '</style></head><body>' + html + '</body></html>';
+  /* Runs inside the sandboxed JS preview (opaque origin, allow-scripts only).
+     Self-contained — it is serialized with Function.prototype.toString and
+     injected before the learner's script. Its messages are tagged
+     __secConsole / __secResult so the parent can verify them. */
+  function previewHarness() {
+    var logs = [];
+    function format(value) {
+      if (typeof value === 'string') return value;
+      if (value === null) return 'null';
+      if (typeof value === 'undefined') return 'undefined';
+      if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint') return String(value);
+      if (typeof value === 'function') return '[Function ' + (value.name || 'anonymous') + ']';
+      try { return JSON.stringify(value); } catch (err) { return String(value); }
+    }
+    function send(message) {
+      try { window.parent.postMessage(message, '*'); } catch (err) { /* ignore */ }
+    }
+    function record(level, text) {
+      logs.push({ level: level, text: text });
+      send({ __secConsole: true, level: level, text: text });
+    }
+    ['log', 'info', 'warn', 'error'].forEach(function (method) {
+      var original = console[method];
+      console[method] = function () {
+        var parts = [];
+        for (var i = 0; i < arguments.length; i++) parts.push(format(arguments[i]));
+        record(method === 'log' || method === 'info' ? 'log' : method, parts.join(' '));
+        if (typeof original === 'function') {
+          try { original.apply(console, arguments); } catch (err) { /* ignore */ }
+        }
+      };
+    });
+    window.addEventListener('error', function (event) {
+      record('error', (event && event.message) || 'Script error');
+    });
+    window.addEventListener('unhandledrejection', function (event) {
+      record('error', 'Unhandled promise rejection: ' + format(event && event.reason));
+    });
+    function matchesText(check) {
+      var nodes = document.querySelectorAll(check.selector);
+      for (var i = 0; i < nodes.length; i++) {
+        if ((nodes[i].textContent || '').indexOf(check.contains) !== -1) return true;
+      }
+      return false;
+    }
+    function evaluate(check) {
+      if (check.type === 'output') {
+        return logs.some(function (entry) {
+          return entry.level !== 'error' && entry.text.indexOf(check.contains) !== -1;
+        });
+      }
+      if (check.type === 'domText') return matchesText(check);
+      if (check.type === 'domCount') return document.querySelectorAll(check.selector).length >= (check.min || 1);
+      if (check.type === 'domExists') return !!document.querySelector(check.selector);
+      return false;
+    }
+    window.addEventListener('message', function (event) {
+      var data = event && event.data;
+      if (!data || data.__secCheck !== true) return;
+      var clicks = data.clicks || [];
+      for (var c = 0; c < clicks.length; c++) {
+        var target = document.querySelector(clicks[c]);
+        if (target && typeof target.click === 'function') target.click();
+      }
+      var results = [];
+      var checks = data.checks || [];
+      for (var i = 0; i < checks.length; i++) {
+        var pass = false;
+        try { pass = evaluate(checks[i]); } catch (err) { pass = false; }
+        results.push({ pass: pass, desc: checks[i].desc });
+      }
+      send({ __secResult: true, id: data.id, results: results });
+    });
+  }
+
+  function escapeInlineScript(code) {
+    return String(code == null ? '' : code).replace(/<\/(script)/gi, '<\\/$1');
+  }
+
+  /* Static lessons: sandbox="allow-same-origin" (scripts never run), so the
+     parent can read the preview DOM. JavaScript lessons: js is a string and
+     the frame runs with sandbox="allow-scripts" only (opaque origin). */
+  function buildSrcDoc(html, css, js) {
+    const head = '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">' +
+      '<style>' + (css || '') + '</style></head><body>' + (html || '');
+    if (js === null || typeof js === 'undefined') return head + '</body></html>';
+    const harness = '(' + previewHarness.toString() + ')();';
+    return head +
+      '<script>' + escapeInlineScript(harness) + '</' + 'script>' +
+      '<script>' + escapeInlineScript(js) + '</' + 'script>' +
+      '</body></html>';
   }
 
   // ---------------------------------------------------------------------------
@@ -976,6 +1201,55 @@
     return out;
   }
 
+  function highlightJs(src) {
+    const esc = escapeHtml;
+    const keywords = { const: 1, let: 1, var: 1, function: 1, return: 1, if: 1, else: 1, for: 1, while: 1, of: 1, in: 1, new: 1, typeof: 1, true: 1, false: 1, null: 1, undefined: 1 };
+    const globals = { console: 1, document: 1, window: 1 };
+    const n = src.length;
+    let out = '';
+    let i = 0;
+    while (i < n) {
+      const ch = src[i];
+      if (src.slice(i, i + 2) === '//') {
+        let end = src.indexOf('\n', i);
+        if (end === -1) end = n;
+        out += '<span class="tok-comment">' + esc(src.slice(i, end)) + '</span>';
+        i = end;
+      } else if (src.slice(i, i + 2) === '/*') {
+        let end = src.indexOf('*/', i + 2);
+        end = end === -1 ? n : end + 2;
+        out += '<span class="tok-comment">' + esc(src.slice(i, end)) + '</span>';
+        i = end;
+      } else if (ch === '"' || ch === "'" || ch === '`') {
+        let j = i + 1;
+        while (j < n && src[j] !== ch) {
+          if (src[j] === '\\') j += 1;
+          j += 1;
+        }
+        if (j < n) j += 1;
+        out += '<span class="tok-string">' + esc(src.slice(i, j)) + '</span>';
+        i = j;
+      } else if (/[A-Za-z_$]/.test(ch)) {
+        let j = i + 1;
+        while (j < n && /[A-Za-z0-9_$]/.test(src[j])) j += 1;
+        const word = src.slice(i, j);
+        if (keywords[word]) out += '<span class="tok-keyword">' + esc(word) + '</span>';
+        else if (globals[word]) out += '<span class="tok-prop">' + esc(word) + '</span>';
+        else out += esc(word);
+        i = j;
+      } else if (/[0-9]/.test(ch)) {
+        let j = i + 1;
+        while (j < n && /[0-9.]/.test(src[j])) j += 1;
+        out += '<span class="tok-number">' + esc(src.slice(i, j)) + '</span>';
+        i = j;
+      } else {
+        out += esc(ch);
+        i += 1;
+      }
+    }
+    return out;
+  }
+
   function renderActionButtons(view, mode) {
     const buttonsEl = $('#action-buttons');
     if (!buttonsEl) return;
@@ -1000,6 +1274,25 @@
     buttonsEl.innerHTML = html;
   }
 
+  function resetConsole(view) {
+    if (!view.consoleOutput) return;
+    view.consoleOutput.innerHTML = '<li class="console-empty">console.log() output appears here.</li>';
+  }
+
+  function appendConsoleLine(view, level, text) {
+    if (!view.consoleOutput) return;
+    const empty = view.consoleOutput.querySelector('.console-empty');
+    if (empty) empty.remove();
+    const li = document.createElement('li');
+    li.className = 'console-line' + (level === 'error' ? ' is-error' : (level === 'warn' ? ' is-warn' : ''));
+    const span = document.createElement('span');
+    span.className = 'console-text';
+    span.textContent = text;
+    li.appendChild(span);
+    view.consoleOutput.appendChild(li);
+    view.consoleOutput.scrollTop = view.consoleOutput.scrollHeight;
+  }
+
   function attachLessonHandlers(lesson, unit, code, activeTab) {
     const view = {
       lesson: lesson,
@@ -1012,6 +1305,9 @@
       highlightCode: $('#code-highlight-code'),
       gutter: $('#editor-gutter'),
       previewEmpty: $('#preview-empty'),
+      consoleOutput: $('#console-output'),
+      scripted: !!lesson.js,
+      tabs: lessonTabs(lesson),
       lineCount: 0,
       previewTimer: null,
       loadResolvers: [],
@@ -1028,6 +1324,7 @@
 
     // --- editor decoration helpers (line numbers + syntax highlighting)
     function placeholderFor(tab) {
+      if (tab === 'js') return 'Write your JavaScript here…';
       const hasCssChecks = (lesson.checks || []).some(function (c) {
         return c.type === 'cssRule' || c.type === 'cssComputed';
       });
@@ -1047,7 +1344,8 @@
     function refreshEditor() {
       const text = editor.value;
       if (view.highlightCode) {
-        view.highlightCode.innerHTML = view.activeTab === 'css' ? highlightCss(text) : highlightHtml(text);
+        view.highlightCode.innerHTML = view.activeTab === 'css' ? highlightCss(text) :
+          (view.activeTab === 'js' ? highlightJs(text) : highlightHtml(text));
       }
       const lines = text.split('\n').length;
       if (view.gutter && lines !== view.lineCount) {
@@ -1063,13 +1361,14 @@
     view.paint = function () {
       return new Promise(function (resolve) {
         const timer = setTimeout(function () {
-          resolve(previewFrame.contentDocument);
+          resolve(view.scripted ? false : previewFrame.contentDocument);
         }, 1500);
         view.loadResolvers.push(function (doc) {
           clearTimeout(timer);
           resolve(doc);
         });
-        previewFrame.srcdoc = buildSrcDoc(view.code.html || '', view.code.css || '');
+        if (view.scripted) resetConsole(view);
+        previewFrame.srcdoc = buildSrcDoc(view.code.html || '', view.code.css || '', view.scripted ? (view.code.js || '') : null);
       });
     };
 
@@ -1082,6 +1381,14 @@
     };
 
     previewFrame.addEventListener('load', function () {
+      // Scripted (JavaScript) previews run with sandbox="allow-scripts" only, so
+      // the frame has an opaque origin: the parent can't touch its DOM, and
+      // checks receive their results over postMessage from the harness.
+      if (view.scripted) {
+        const resolvers = view.loadResolvers.splice(0);
+        resolvers.forEach(function (fn) { fn(true); });
+        return;
+      }
       const win = previewFrame.contentWindow;
       const doc = previewFrame.contentDocument;
       if (win) {
@@ -1137,7 +1444,8 @@
 
     // --- tabs
     function switchTab(tab, focusEditor, focusTab) {
-      if (tab !== 'html' && tab !== 'css') return;
+      const known = view.tabs.some(function (t) { return t.id === tab; });
+      if (!known) return;
       if (tab === view.activeTab) {
         if (focusEditor) editor.focus();
         return;
@@ -1148,15 +1456,17 @@
       editor.scrollTop = 0;
       editor.scrollLeft = 0;
       refreshEditor();
-      const tabHtml = $('#tab-html');
-      const tabCss = $('#tab-css');
-      tabHtml.setAttribute('aria-selected', tab === 'html' ? 'true' : 'false');
-      tabCss.setAttribute('aria-selected', tab === 'css' ? 'true' : 'false');
-      tabHtml.tabIndex = tab === 'html' ? 0 : -1;
-      tabCss.tabIndex = tab === 'css' ? 0 : -1;
+      view.tabs.forEach(function (t) {
+        const btn = document.getElementById('tab-' + t.id);
+        if (!btn) return;
+        const selected = t.id === tab;
+        btn.setAttribute('aria-selected', selected ? 'true' : 'false');
+        btn.tabIndex = selected ? 0 : -1;
+      });
       $('#editor-panel').setAttribute('aria-labelledby', 'tab-' + tab);
-      $('#editor-label').textContent = tab === 'css' ? 'CSS code editor' : 'HTML code editor';
-      $('#editor-lang').textContent = tab === 'css' ? 'CSS' : 'HTML';
+      const meta = tabMeta(lesson, tab);
+      $('#editor-label').textContent = meta.editorLabel;
+      $('#editor-lang').textContent = meta.short;
       if (focusEditor) editor.focus();
       else if (focusTab) focusEl(document.getElementById('tab-' + tab));
     }
@@ -1165,14 +1475,19 @@
     tablist.addEventListener('click', function (e) {
       const btn = e.target.closest('[role="tab"]');
       if (!btn) return;
-      const tab = btn.id === 'tab-css' ? 'css' : 'html';
+      const tab = btn.id.replace(/^tab-/, '');
       switchTab(tab, e.detail > 0, e.detail === 0);
     });
     tablist.addEventListener('keydown', function (e) {
-      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight' && e.key !== 'Home' && e.key !== 'End') return;
       e.preventDefault();
-      const nextTab = view.activeTab === 'html' ? 'css' : 'html';
-      switchTab(nextTab, false, true);
+      const ids = view.tabs.map(function (t) { return t.id; });
+      let idx = ids.indexOf(view.activeTab);
+      if (e.key === 'ArrowRight') idx = (idx + 1) % ids.length;
+      else if (e.key === 'ArrowLeft') idx = (idx - 1 + ids.length) % ids.length;
+      else if (e.key === 'Home') idx = 0;
+      else idx = ids.length - 1;
+      switchTab(ids[idx], false, true);
     });
 
     // --- hints
@@ -1204,15 +1519,16 @@
       solutionBtn.addEventListener('click', function () {
         confirmDialog({
           title: 'Show the solution?',
-          message: 'This replaces your current HTML and CSS with a worked solution for this ' +
+          message: 'This replaces your current ' + (view.scripted ? 'HTML, CSS and JavaScript' : 'HTML and CSS') + ' with a worked solution for this ' +
             (unit.project ? 'project step' : 'lesson') + '. You can keep editing it afterwards.',
           confirmLabel: 'Load solution',
           danger: false
         }).then(function (ok) {
           if (!ok || currentWorkspace !== view) return;
-          const solution = lesson.solution || { html: '', css: '' };
+          const solution = lesson.solution || { html: '', css: '', js: '' };
           view.code.html = solution.html || '';
           view.code.css = solution.css || '';
+          if (view.scripted) view.code.js = solution.js || '';
           editor.value = view.code[view.activeTab] || '';
           editor.scrollTop = 0;
           editor.scrollLeft = 0;
@@ -1237,13 +1553,14 @@
         title: isProject ? 'Reset project code?' : 'Reset code?',
         message: isProject
           ? 'This restores the starter code for the storefront. Your current HTML and CSS will be replaced.'
-          : 'This restores the starter code for this lesson. Your current HTML and CSS will be replaced.',
+          : 'This restores the starter code for this lesson. Your current ' + (view.scripted ? 'HTML, CSS and JavaScript' : 'HTML and CSS') + ' will be replaced.',
         confirmLabel: 'Reset code'
       }).then(function (ok) {
         if (!ok || currentWorkspace !== view) return;
-        const starter = isProject ? DATA.projectBase : (lesson.starter || { html: '', css: '' });
+        const starter = isProject ? DATA.projectBase : (lesson.starter || { html: '', css: '', js: '' });
         view.code.html = starter.html || '';
         view.code.css = starter.css || '';
+        if (view.scripted) view.code.js = starter.js || '';
         editor.value = view.code[view.activeTab] || '';
         editor.scrollTop = 0;
         editor.scrollLeft = 0;
@@ -1475,7 +1792,7 @@
         ? 'Your code passes every check for this ' + (isProject ? 'step' : 'lesson') + '.'
         : md(lesson.win)) + '</p>';
     if (finale) {
-      html += '<p class="finale-note">You built a complete storefront from HTML and CSS you wrote yourself — that\'s the whole v1 path. Next on the roadmap: JavaScript.</p>';
+      html += '<p class="finale-note">You built a complete storefront from HTML and CSS you wrote yourself. Next on the roadmap: Python.</p>';
     }
     if (info.levelUp) {
       html += '<p class="levelup">' + icon('star') + '<span>Level up! You\'re now <strong>Level ' + info.levelUp + ' — ' +
@@ -1489,69 +1806,143 @@
     return html;
   }
 
-  function runCheck(view) {
-    if (!view || view.checking || currentWorkspace !== view || view.seq !== viewSeq) return;
+  function beginCheck(view) {
     view.checking = true;
     clearTimeout(view.previewTimer);
     view.previewTimer = null;
-
     // Capture latest editor text before validating.
     view.code[view.activeTab] = view.editor.value;
     const buttonsEl = $('#action-buttons');
-    const resultEl = $('#check-result');
     const actionBarEl = $('#action-bar');
     const keepFocus = !!(actionBarEl && actionBarEl.contains(document.activeElement));
     const checkBtn = buttonsEl ? buttonsEl.querySelector('[data-action="check"]') : null;
     if (checkBtn) { checkBtn.disabled = true; checkBtn.textContent = 'Checking…'; }
+    return { keepFocus: keepFocus };
+  }
 
+  function failCheck(view) {
+    view.checking = false;
+    renderActionButtons(view, isDone(view.lesson.id) ? 'completed' : 'default');
+    showToast('The preview did not finish loading — try again.');
+  }
+
+  function applyCheckResults(view, results, keepFocus) {
+    const resultEl = $('#check-result');
+    const buttonsEl = $('#action-buttons');
+    const failures = results.filter(function (r) { return !r.pass; });
+
+    if (failures.length) {
+      if (resultEl) resultEl.innerHTML = failHtml(results, failures);
+      renderActionButtons(view, 'fail');
+      if (keepFocus && buttonsEl) focusEl(buttonsEl.querySelector('[data-action="check"]'));
+      return;
+    }
+
+    const wasCompleted = isDone(view.lesson.id);
+    let levelUp = null;
+    let newBadges = [];
+    if (!wasCompleted) {
+      const beforeXp = totalXp();
+      const beforeLevel = levelFor(beforeXp);
+      const beforeBadges = badgesEarned();
+      state.completed[view.lesson.id] = { xp: view.lesson.xp || 0, at: new Date().toISOString() };
+      bumpStreak();
+      saveState();
+      const afterLevel = levelFor(totalXp());
+      if (afterLevel > beforeLevel) levelUp = afterLevel;
+      const afterBadges = badgesEarned();
+      newBadges = DATA.badges.filter(function (b) { return afterBadges.has(b.id) && !beforeBadges.has(b.id); });
+      renderHeader(parseRoute());
+      // reflect completion in the info pane (completion note)
+      const info = $('.lesson-info-inner');
+      if (info && !info.querySelector('.done-note')) {
+        const note = document.createElement('p');
+        note.className = 'done-note';
+        note.innerHTML = icon('check') + ' Completed — nice work.';
+        const h1 = info.querySelector('#lesson-title');
+        if (h1 && h1.parentNode) h1.insertAdjacentElement('afterend', note);
+      }
+    }
+
+    if (resultEl) resultEl.innerHTML = passHtml(view, { wasCompleted: wasCompleted, levelUp: levelUp, newBadges: newBadges });
+    renderActionButtons(view, 'pass');
+    if (keepFocus && buttonsEl) focusEl(buttonsEl.querySelector('.btn-primary'));
+    if (resultEl) {
+      try { resultEl.scrollIntoView({ block: 'nearest' }); } catch (e) { /* noop */ }
+    }
+  }
+
+  function runCheck(view) {
+    if (!view || view.checking || currentWorkspace !== view || view.seq !== viewSeq) return;
+    if (view.scripted) { runScriptedCheck(view); return; }
+    const started = beginCheck(view);
     view.paint().then(function (doc) {
       if (currentWorkspace !== view || view.seq !== viewSeq) return;
+      if (!doc) { failCheck(view); return; }
       view.checking = false;
-      if (!doc) {
-        renderActionButtons(view, isDone(view.lesson.id) ? 'completed' : 'default');
-        showToast('The preview did not finish loading — try again.');
-        return;
-      }
-      const results = runChecks(view.lesson, doc);
-      const failures = results.filter(function (r) { return !r.pass; });
+      applyCheckResults(view, runChecks(view.lesson, doc), started.keepFocus);
+    });
+  }
 
-      if (failures.length) {
-        if (resultEl) resultEl.innerHTML = failHtml(results, failures);
-        renderActionButtons(view, 'fail');
-        if (keepFocus && buttonsEl) focusEl(buttonsEl.querySelector('[data-action="check"]'));
-        return;
+  let scriptedCheckSeq = 0;
+
+  /* JavaScript lessons: the preview frame is sandboxed with allow-scripts only
+     (opaque origin). The trusted harness inside the frame evaluates DOM/output
+     checks and replies over postMessage; source checks run here. */
+  function runScriptedCheck(view) {
+    const started = beginCheck(view);
+    const checks = view.lesson.checks || [];
+    const frameChecks = checks.filter(function (c) { return c.type !== 'source'; });
+    const jsSource = view.code.js || '';
+    view.paint().then(function (loaded) {
+      if (currentWorkspace !== view || view.seq !== viewSeq) return;
+      if (!loaded) { failCheck(view); return; }
+      const frameWin = view.preview.contentWindow;
+      const checkId = 'chk-' + (++scriptedCheckSeq);
+      let settled = false;
+      let timer = null;
+
+      function finish(frameResults) {
+        if (settled) return;
+        settled = true;
+        window.removeEventListener('message', onMessage);
+        clearTimeout(timer);
+        if (currentWorkspace !== view || view.seq !== viewSeq) return;
+        view.checking = false;
+        let frameIdx = 0;
+        const results = checks.map(function (c) {
+          if (c.type === 'source') {
+            const needles = Array.isArray(c.contains) ? c.contains : [c.contains];
+            const pass = needles.every(function (needle) { return jsSource.indexOf(needle) !== -1; });
+            return { pass: pass, desc: c.desc };
+          }
+          const result = frameResults[frameIdx++];
+          return { pass: !!(result && result.pass), desc: c.desc };
+        });
+        applyCheckResults(view, results, started.keepFocus);
       }
 
-      const wasCompleted = isDone(view.lesson.id);
-      let levelUp = null;
-      let newBadges = [];
-      if (!wasCompleted) {
-        const beforeXp = totalXp();
-        const beforeLevel = levelFor(beforeXp);
-        const beforeBadges = badgesEarned();
-        state.completed[view.lesson.id] = { xp: view.lesson.xp || 0, at: new Date().toISOString() };
-        saveState();
-        const afterLevel = levelFor(totalXp());
-        if (afterLevel > beforeLevel) levelUp = afterLevel;
-        const afterBadges = badgesEarned();
-        newBadges = DATA.badges.filter(function (b) { return afterBadges.has(b.id) && !beforeBadges.has(b.id); });
-        renderHeader(parseRoute());
-        // reflect completion in the info pane (completion note)
-        const info = $('.lesson-info-inner');
-        if (info && !info.querySelector('.done-note')) {
-          const note = document.createElement('p');
-          note.className = 'done-note';
-          note.innerHTML = icon('check') + ' Completed — nice work.';
-          const h1 = info.querySelector('#lesson-title');
-          if (h1 && h1.parentNode) h1.insertAdjacentElement('afterend', note);
-        }
+      function onMessage(event) {
+        if (event.source !== frameWin) return;
+        const data = event.data;
+        if (!data || data.__secResult !== true || data.id !== checkId) return;
+        finish(Array.isArray(data.results) ? data.results : []);
       }
 
-      if (resultEl) resultEl.innerHTML = passHtml(view, { wasCompleted: wasCompleted, levelUp: levelUp, newBadges: newBadges });
-      renderActionButtons(view, 'pass');
-      if (keepFocus && buttonsEl) focusEl(buttonsEl.querySelector('.btn-primary'));
-      if (resultEl) {
-        try { resultEl.scrollIntoView({ block: 'nearest' }); } catch (e) { /* noop */ }
+      function abort() {
+        clearTimeout(timer);
+        settled = true;
+        window.removeEventListener('message', onMessage);
+        if (currentWorkspace === view && view.seq === viewSeq) failCheck(view);
+      }
+
+      window.addEventListener('message', onMessage);
+      timer = setTimeout(abort, 2500);
+      if (!frameWin) { abort(); return; }
+      try {
+        frameWin.postMessage({ __secCheck: true, id: checkId, checks: frameChecks, clicks: view.lesson.clicks || [] }, '*');
+      } catch (err) {
+        abort();
       }
     });
   }
@@ -1562,7 +1953,7 @@
   function resetAll() {
     confirmDialog({
       title: 'Reset all progress?',
-      message: 'This erases every completed win, badge, placement result, and all saved code in this browser. It can\'t be undone.',
+      message: 'This erases every completed win, badge, streak, placement result, and all saved code in this browser. It can\'t be undone.',
       confirmLabel: 'Erase everything'
     }).then(function (ok) {
       if (!ok) return;
@@ -1576,6 +1967,57 @@
         render();
       }
     });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Backup: export / restore progress (JSON file)
+  // ---------------------------------------------------------------------------
+  function exportProgress() {
+    let ok = false;
+    try {
+      const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'smootheasycoder-progress.json';
+      link.rel = 'noopener';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
+      ok = true;
+    } catch (err) { ok = false; }
+    showToast(ok ? 'Backup downloaded — keep it somewhere safe.' : 'This browser could not create the backup file.');
+  }
+
+  function importProgressFile(file) {
+    const reader = new FileReader();
+    reader.onload = function () {
+      let parsed = null;
+      try { parsed = JSON.parse(String(reader.result)); } catch (err) { parsed = null; }
+      const next = normalizeState(parsed);
+      if (!next) {
+        showToast('That file isn\'t a smootheasycoder backup.');
+        return;
+      }
+      const hasProgress = Object.keys(state.completed).length > 0 || Object.keys(state.code).length > 0 || !!state.placement;
+      function applyImport() {
+        state = next;
+        saveState();
+        placementUi = { active: false, index: 0, answers: [] };
+        render();
+        showToast('Progress restored from backup.');
+      }
+      if (!hasProgress) { applyImport(); return; }
+      confirmDialog({
+        title: 'Restore progress from a backup?',
+        message: 'This replaces the wins, badges, streak and code saved in this browser with the backup file.',
+        confirmLabel: 'Restore backup',
+        danger: false
+      }).then(function (ok) { if (ok) applyImport(); });
+    };
+    reader.onerror = function () { showToast('Could not read that file.'); };
+    reader.readAsText(file);
   }
 
   // ---------------------------------------------------------------------------
@@ -1597,6 +2039,11 @@
   function render(opts) {
     opts = opts || {};
     const route = parseRoute();
+    if (route.view === 'unknown') {
+      // Unknown or malformed hash (for example bad percent-encoding) — go home.
+      window.location.replace('#/');
+      return;
+    }
     const prevView = lastView;
     lastView = route.view;
     if (currentWorkspace) {
@@ -1646,7 +2093,7 @@
       if (!state.startAt) state.startAt = lesson.id;
       saveState();
       const code = codeForLesson(lesson);
-      const activeTab = lesson.defaultTab === 'css' ? 'css' : 'html';
+      const activeTab = lesson.defaultTab === 'css' ? 'css' : ((lesson.defaultTab === 'js' && lesson.js) ? 'js' : 'html');
       document.title = lesson.title + ' · smootheasycoder';
       mainEl.innerHTML = lessonViewHtml(lesson, unit, activeTab);
       attachLessonHandlers(lesson, unit, code, activeTab);
@@ -1679,15 +2126,36 @@
       }
       return;
     }
-    const resetEl = e.target.closest ? e.target.closest('[data-action="reset-all"]') : null;
-    if (resetEl) {
-      resetAll();
+    const actionEl = e.target.closest ? e.target.closest('[data-action]') : null;
+    if (!actionEl) return;
+    const action = actionEl.getAttribute('data-action');
+    if (action === 'reset-all') { resetAll(); return; }
+    if (action === 'export-progress') { exportProgress(); return; }
+    if (action === 'import-progress') {
+      const input = $('#import-file');
+      if (input) { input.value = ''; input.click(); }
+    }
+  }
+
+  function onMainChange(e) {
+    if (e.target && e.target.id === 'import-file' && e.target.files && e.target.files[0]) {
+      importProgressFile(e.target.files[0]);
     }
   }
 
   function init() {
     mainEl.addEventListener('click', onMainClick);
+    mainEl.addEventListener('change', onMainChange);
     window.addEventListener('hashchange', function () { render(); });
+    window.addEventListener('message', function (event) {
+      const view = currentWorkspace;
+      if (!view || !view.scripted) return;
+      if (event.source !== view.preview.contentWindow) return;
+      const data = event.data;
+      if (!data || data.__secConsole !== true) return;
+      const level = data.level === 'error' || data.level === 'warn' ? data.level : 'log';
+      appendConsoleLine(view, level, String(data.text == null ? '' : data.text));
+    });
     window.addEventListener('beforeunload', flushAndSave);
     window.addEventListener('pagehide', flushAndSave);
     render({ initial: true });

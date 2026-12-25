@@ -1,12 +1,16 @@
 /*
- * smootheasycoder — course content (v1)
+ * smootheasycoder — course content (v1.1)
  *
  * Every teaching claim in this file is grounded in the official documentation
- * linked from the same lesson (MDN Web Docs for HTML & CSS, python.org docs
- * for the planned Python track). No API keys, no live model calls, no
- * invented facts. Content uses ~inline code~ and **bold** markers which
- * app.js renders safely.
+ * linked from the same lesson (MDN Web Docs for HTML, CSS & JavaScript,
+ * python.org docs for the planned Python track). No API keys, no live model
+ * calls, no invented facts. Content uses ~inline code~ and **bold** markers
+ * which app.js renders safely.
  */
+
+/* Shared base styles for the JavaScript lessons — the same calm storefront look. */
+const JS_BASE_CSS = 'body {\n  font-family: system-ui, sans-serif;\n  line-height: 1.6;\n  color: #1c1917;\n  background-color: #faf8f5;\n  margin: 0;\n  padding: 24px;\n}\n\nbutton {\n  font: inherit;\n  background-color: #4f46e5;\n  color: #ffffff;\n  border: none;\n  padding: 10px 18px;\n  border-radius: 8px;\n  cursor: pointer;\n}\n';
+
 window.SEC_DATA = {
   meta: {
     version: 1,
@@ -20,7 +24,8 @@ window.SEC_DATA = {
     { level: 3, title: 'Tag Tinkerer' },
     { level: 4, title: 'Style Operator' },
     { level: 5, title: 'Layout Maker' },
-    { level: 6, title: 'Storefront Builder' }
+    { level: 6, title: 'Storefront Builder' },
+    { level: 7, title: 'Interactive Builder' }
   ],
 
   badges: [
@@ -41,6 +46,12 @@ window.SEC_DATA = {
       title: 'Style Sheet',
       desc: 'Finish all 6 CSS Foundations lessons.',
       icon: 'palette'
+    },
+    {
+      id: 'script-runner',
+      title: 'Script Runner',
+      desc: 'Finish all 6 JavaScript Foundations lessons.',
+      icon: 'terminal'
     },
     {
       id: 'storefront-launched',
@@ -144,10 +155,10 @@ window.SEC_DATA = {
       },
       {
         max: 6,
-        unitId: 'project',
-        lessonId: 'project-header',
-        label: 'The Storefront project',
-        blurb: 'You\'ve got the fundamentals — put them to work building a real e-commerce storefront.'
+        unitId: 'javascript',
+        lessonId: 'js-console',
+        label: 'JavaScript Foundations',
+        blurb: 'You already know your way around HTML and CSS — start making pages interactive with JavaScript.'
       }
     ]
   },
@@ -769,11 +780,318 @@ img {
     },
 
     {
+      id: 'javascript',
+      title: 'JavaScript Foundations',
+      icon: 'terminal',
+      blurb: 'Make pages interactive — log values, build messages with template literals, write functions, and update the page in response to clicks.',
+      lessons: [
+        {
+          id: 'js-console',
+          title: 'Log your first message',
+          win: 'Store the store name in a constant and print it in the console.',
+          defaultTab: 'js',
+          js: true,
+          learn: [
+            'JavaScript is the programming language of the web. It runs in the browser and can react to what you do and change what is on the page. Try it in the **JS** tab — the Console under the preview shows values your code logs.',
+            'A variable is a named container for a value. ~const~ declares a variable that can\'t be reassigned. ~console.log()~ prints its argument to the browser console so you can inspect it.'
+          ],
+          steps: [
+            'Open the **JS** tab.',
+            'Declare a constant named ~storeName~ and set it to the text ~"Circuit & Co."~.',
+            'Print it with ~console.log(storeName)~.',
+            'Press **Check my work** and watch the Console panel.'
+          ],
+          hints: [
+            'Declare it on one line: ~const storeName = "Circuit & Co.";~ — text values go inside quotes.',
+            'Pass the variable itself, without quotes: ~console.log(storeName);~.'
+          ],
+          docs: [
+            {
+              title: 'MDN — console: log() static method',
+              url: 'https://developer.mozilla.org/en-US/docs/Web/API/console/log_static'
+            },
+            {
+              title: 'MDN — const',
+              url: 'https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/const'
+            },
+            {
+              title: 'MDN — Storing the information you need — Variables',
+              url: 'https://developer.mozilla.org/en-US/docs/Learn_web_development/Core/Scripting/Variables'
+            }
+          ],
+          xp: 10,
+          starter: {
+            html: '<h1>Circuit & Co.</h1>\n',
+            css: JS_BASE_CSS,
+            js: '// Store the store name in a constant, then log it.\n'
+          },
+          solution: {
+            html: '<h1>Circuit & Co.</h1>\n',
+            css: JS_BASE_CSS,
+            js: 'const storeName = "Circuit & Co.";\nconsole.log(storeName);\n'
+          },
+          checks: [
+            { type: 'source', contains: ['const ', 'console.log('], desc: 'Declare a constant and print it with console.log()' },
+            { type: 'output', contains: 'Circuit & Co.', desc: 'Log a value that contains "Circuit & Co."' }
+          ]
+        },
+        {
+          id: 'js-template',
+          title: 'Build a message with a template literal',
+          win: 'Print a product name and its price in one sentence using a template literal.',
+          defaultTab: 'js',
+          js: true,
+          learn: [
+            'A template literal is a string written between backticks (~\\`${...}\\`~) instead of quotes. Any expression inside a ~${...}~ placeholder is evaluated and inserted into the text.',
+            'Template literals make it easy to combine variables into readable sentences.'
+          ],
+          steps: [
+            'Keep the ~product~ and ~price~ constants that are already in the JS editor.',
+            'Use ~console.log~ with a template literal to print a sentence like ~Desk Lamp costs $24~.',
+            'Check your work — the Console should show ~Desk Lamp costs $24~.'
+          ],
+          hints: [
+            'Backticks are usually above Tab on the keyboard — they are not single quotes. The placeholder is a dollar sign followed by braces: ~${product}~.',
+            'Example: ~console.log(\\`${product} costs $${price}\\`);~.'
+          ],
+          docs: [
+            {
+              title: 'MDN — Template literals (Template strings)',
+              url: 'https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Template_literals'
+            },
+            {
+              title: 'MDN — String',
+              url: 'https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String'
+            }
+          ],
+          xp: 10,
+          starter: {
+            html: '<h1>Circuit & Co.</h1>\n',
+            css: JS_BASE_CSS,
+            js: 'const product = "Desk Lamp";\nconst price = 24;\n\n// Log a sentence with a template literal.\n'
+          },
+          solution: {
+            html: '<h1>Circuit & Co.</h1>\n',
+            css: JS_BASE_CSS,
+            js: 'const product = "Desk Lamp";\nconst price = 24;\nconsole.log(`\u0024{product} costs \u0024${price}`);\n'
+          },
+          checks: [
+            { type: 'source', contains: ['`', '${'], desc: 'Use a template literal with a ${...} placeholder' },
+            { type: 'output', contains: 'Desk Lamp costs $24', desc: 'Log the sentence "Desk Lamp costs $24"' }
+          ]
+        },
+        {
+          id: 'js-functions',
+          title: 'Write and call a function',
+          win: 'Write a function that formats a price, then call it for two amounts.',
+          defaultTab: 'js',
+          js: true,
+          learn: [
+            'A function is a reusable block of code. Define it with ~function~, a name, parameters in parentheses, and a body in braces. The ~return~ statement sends a value back to wherever the function was called.',
+            'Call the function by writing its name followed by parentheses with the input inside — for example ~formatPrice(24)~.'
+          ],
+          steps: [
+            'Define ~function formatPrice(amount)~ that returns the amount with a dollar sign in front.',
+            'Log ~formatPrice(24)~ and ~formatPrice(36)~ with ~console.log~.',
+            'Check your work — the Console should show ~$24~ then ~$36~.'
+          ],
+          hints: [
+            'Define it: ~function formatPrice(amount) { return "$" + amount; }~ — the ~+~ operator joins text and a number into a string.',
+            'Then log two calls: ~console.log(formatPrice(24));~ and ~console.log(formatPrice(36));~.'
+          ],
+          docs: [
+            {
+              title: 'MDN — Functions',
+              url: 'https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Functions'
+            },
+            {
+              title: 'MDN — return',
+              url: 'https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/return'
+            },
+            {
+              title: 'MDN — Addition (+)',
+              url: 'https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/Addition'
+            }
+          ],
+          xp: 10,
+          starter: {
+            html: '<h1>Circuit & Co.</h1>\n',
+            css: JS_BASE_CSS,
+            js: '// Write formatPrice(amount), then call it for 24 and 36.\n'
+          },
+          solution: {
+            html: '<h1>Circuit & Co.</h1>\n',
+            css: JS_BASE_CSS,
+            js: 'function formatPrice(amount) {\n  return "$" + amount;\n}\n\nconsole.log(formatPrice(24));\nconsole.log(formatPrice(36));\n'
+          },
+          checks: [
+            { type: 'source', contains: ['function ', 'return '], desc: 'Define a function that uses return' },
+            { type: 'output', contains: '$24', desc: 'Call the function for 24 and log the result ($24)' },
+            { type: 'output', contains: '$36', desc: 'Call the function for 36 and log the result ($36)' }
+          ]
+        },
+        {
+          id: 'js-dom-text',
+          title: 'Change text with the DOM',
+          win: 'Select the headline with JavaScript and change its text to announce a sale.',
+          defaultTab: 'js',
+          js: true,
+          learn: [
+            'The DOM (Document Object Model) is the browser\'s live representation of the page as connected objects. JavaScript can read and change those objects to update what people see.',
+            '~document.querySelector()~ returns the first element that matches a CSS selector. An element\'s ~textContent~ holds its text; assigning to it changes the text on the page.'
+          ],
+          steps: [
+            'Select the headline: ~const headline = document.querySelector("#headline");~.',
+            'Set its ~textContent~ to ~"Circuit & Co. — Summer Sale"~.',
+            'Check your work — the preview heading should update while the page is open.'
+          ],
+          hints: [
+            '~#headline~ targets the element with ~id="headline"~ — the same selector syntax as CSS.',
+            'Set the text: ~headline.textContent = "Circuit & Co. — Summer Sale";~.'
+          ],
+          docs: [
+            {
+              title: 'MDN — Document Object Model (DOM)',
+              url: 'https://developer.mozilla.org/en-US/docs/Web/API/Document_Object_Model/Introduction'
+            },
+            {
+              title: 'MDN — Document: querySelector() method',
+              url: 'https://developer.mozilla.org/en-US/docs/Web/API/Document/querySelector'
+            },
+            {
+              title: 'MDN — Node: textContent property',
+              url: 'https://developer.mozilla.org/en-US/docs/Web/API/Node/textContent'
+            }
+          ],
+          xp: 10,
+          starter: {
+            html: '<h1 id="headline">Circuit & Co.</h1>\n<p id="tagline">Desk gadgets for calmer workdays.</p>\n',
+            css: JS_BASE_CSS,
+            js: '// Select the headline and change its text.\n'
+          },
+          solution: {
+            html: '<h1 id="headline">Circuit & Co.</h1>\n<p id="tagline">Desk gadgets for calmer workdays.</p>\n',
+            css: JS_BASE_CSS,
+            js: 'const headline = document.querySelector("#headline");\nheadline.textContent = "Circuit & Co. — Summer Sale";\n'
+          },
+          checks: [
+            { type: 'source', contains: ['querySelector', 'textContent'], desc: 'Use querySelector() and textContent to change the heading' },
+            { type: 'domText', selector: '#headline', contains: 'Summer Sale', desc: 'Change the #headline text so it includes "Summer Sale"' }
+          ]
+        },
+        {
+          id: 'js-events',
+          title: 'React to a click',
+          win: 'Make the Add to cart button update the cart status when clicked.',
+          defaultTab: 'js',
+          js: true,
+          learn: [
+            'An event is something that happens in the browser — a click, a key press, a page finishing load. ~addEventListener()~ on an element registers a function to run when that event occurs.',
+            'Calling ~addEventListener("click", function () { ... })~ on a button runs that function every time the button is clicked.'
+          ],
+          steps: [
+            'Select the button: ~const addBtn = document.querySelector("#add-btn");~.',
+            'Add a ~"click"~ listener with ~addEventListener~.',
+            'Inside the listener, set the text of ~#status~ to ~"Cart: 1 item"~.',
+            'Check your work — the check clicks the button and reads the status text.'
+          ],
+          hints: [
+            'Select both elements first: ~const status = document.querySelector("#status");~.',
+            'Wrap the change in a listener: ~addBtn.addEventListener("click", function () { status.textContent = "Cart: 1 item"; });~.'
+          ],
+          docs: [
+            {
+              title: 'MDN — Introduction to events',
+              url: 'https://developer.mozilla.org/en-US/docs/Learn_web_development/Core/Scripting/Events'
+            },
+            {
+              title: 'MDN — EventTarget: addEventListener() method',
+              url: 'https://developer.mozilla.org/en-US/docs/Web/API/EventTarget/addEventListener'
+            },
+            {
+              title: 'MDN — Element: click event',
+              url: 'https://developer.mozilla.org/en-US/docs/Web/API/Element/click_event'
+            }
+          ],
+          xp: 10,
+          starter: {
+            html: '<h1>Circuit & Co.</h1>\n<p id="status">Cart: empty</p>\n<button id="add-btn">Add to cart</button>\n',
+            css: JS_BASE_CSS,
+            js: '// Make the button update the cart status when it is clicked.\n'
+          },
+          solution: {
+            html: '<h1>Circuit & Co.</h1>\n<p id="status">Cart: empty</p>\n<button id="add-btn">Add to cart</button>\n',
+            css: JS_BASE_CSS,
+            js: 'const addBtn = document.querySelector("#add-btn");\nconst status = document.querySelector("#status");\n\naddBtn.addEventListener("click", function () {\n  status.textContent = "Cart: 1 item";\n});\n'
+          },
+          clicks: ['#add-btn'],
+          checks: [
+            { type: 'source', contains: ['addEventListener'], desc: 'Use addEventListener to handle the click' },
+            { type: 'domText', selector: '#status', contains: 'Cart: 1 item', desc: 'When #add-btn is clicked, make #status read "Cart: 1 item"' }
+          ]
+        },
+        {
+          id: 'js-array',
+          title: 'Render a product list',
+          win: 'Turn an array of product names into a real list on the page.',
+          defaultTab: 'js',
+          js: true,
+          learn: [
+            'An array is an ordered list of values, written in square brackets: ~["Desk Lamp", "Wireless Keyboard"]~. ~map()~ creates a new array by running a function on each item, and ~join("")~ combines the results into one string.',
+            '~innerHTML~ sets the HTML inside an element. Building ~<li>~ items with ~map()~, a template literal, and ~join("")~ gives you a ready-to-insert list.'
+          ],
+          steps: [
+            'Keep the ~products~ array in the JS editor.',
+            'Select ~#product-list~ with ~document.querySelector~.',
+            'Use ~products.map(...)~ to build an ~<li>~ for each name, ~join("")~ them, and assign the result to the list\'s ~innerHTML~.',
+            'Check your work — the preview should list all three products.'
+          ],
+          hints: [
+            'Start with ~const list = document.querySelector("#product-list");~.',
+            'Build the items: ~products.map(function (name) { return \\`<li>${name}</li>\\`; }).join("")~.',
+            'Assign them: ~list.innerHTML = ...;~.'
+          ],
+          docs: [
+            {
+              title: 'MDN — Array.prototype.map()',
+              url: 'https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/map'
+            },
+            {
+              title: 'MDN — Array.prototype.join()',
+              url: 'https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/join'
+            },
+            {
+              title: 'MDN — Element: innerHTML property',
+              url: 'https://developer.mozilla.org/en-US/docs/Web/API/Element/innerHTML'
+            }
+          ],
+          xp: 10,
+          starter: {
+            html: '<h1>Circuit & Co.</h1>\n<ul id="product-list"></ul>\n',
+            css: JS_BASE_CSS,
+            js: 'const products = ["Desk Lamp", "Wireless Keyboard", "Headphones"];\n\n// Render each product as an <li> inside #product-list.\n'
+          },
+          solution: {
+            html: '<h1>Circuit & Co.</h1>\n<ul id="product-list"></ul>\n',
+            css: JS_BASE_CSS,
+            js: 'const products = ["Desk Lamp", "Wireless Keyboard", "Headphones"];\nconst list = document.querySelector("#product-list");\nlist.innerHTML = products.map(function (name) {\n  return `<li>${name}</li>`;\n}).join("");\n'
+          },
+          checks: [
+            { type: 'source', contains: ['map(', '.join('], desc: 'Use map() and join() to build the list' },
+            { type: 'domCount', selector: '#product-list li', min: 3, desc: 'Render all three products as <li> elements inside #product-list' },
+            { type: 'domText', selector: '#product-list', contains: 'Desk Lamp', desc: 'Include the product name "Desk Lamp" in the list' },
+            { type: 'domText', selector: '#product-list', contains: 'Headphones', desc: 'Include the product name "Headphones" in the list' }
+          ]
+        }
+      ]
+    },
+
+    {
       id: 'project',
       title: 'Project: E-commerce storefront',
       icon: 'store',
       project: true,
-      blurb: 'Build a real-world e-commerce storefront for Circuit & Co., step by step — static HTML and CSS for now; interactivity comes with the JavaScript track.',
+      blurb: 'Build a real-world e-commerce storefront for Circuit & Co., step by step with HTML and CSS.',
       lessons: [
         {
           id: 'project-header',
@@ -1069,21 +1387,10 @@ img {
   /* Planned tracks (not built yet): official sources only. */
   upcoming: [
     {
-      id: 'javascript',
-      code: 'JS',
-      title: 'JavaScript',
-      status: 'Next up',
-      blurb: 'Make pages interactive: variables, functions, events, and the DOM.',
-      source: {
-        title: 'MDN — JavaScript Guide',
-        url: 'https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide'
-      }
-    },
-    {
       id: 'python',
       code: 'PY',
       title: 'Python',
-      status: 'Later',
+      status: 'Next up',
       blurb: 'General-purpose programming basics, straight from the official tutorial.',
       source: {
         title: 'Python — The Python Tutorial',
